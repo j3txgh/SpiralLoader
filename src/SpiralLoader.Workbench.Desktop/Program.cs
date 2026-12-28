@@ -133,6 +133,10 @@ public sealed class MainWindow:Window
         sidebar.Children.Add(wadFile); sidebar.Children.Add(Button("Browse WAD",BrowseWad));
         sidebar.Children.Add(wadSearch); sidebar.Children.Add(Button("Search archive",()=>InspectWadPage(false)));
         sidebar.Children.Add(Button("Next archive page",()=>InspectWadPage(true)));
+        sidebar.Children.Add(Button("Check staged targets",()=>Action("Check staged archive targets",async()=>{
+            if(CurrentProfile is not string profile) throw new InvalidOperationException("Select a staged profile.");
+            var result=await Client.Run("match-wad",profile,archiveTarget.Text??"",wadFile.Text??""); details.Text=result.ToString();
+        })));
         var sideScroll=new ScrollViewer{Content=sidebar,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
         work.Children.Add(Card(sideScroll));
         var main=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto,Auto,*"),RowSpacing=7};
@@ -262,6 +266,8 @@ public sealed class MainWindow:Window
             using(var firstPage=JsonDocument.Parse(details.Text??"")) if(firstPage.RootElement.GetProperty("entries").GetArrayLength()!=200) throw new IOException("Archive first page mismatch.");
             await ClickHeadless("Next archive page");
             using(var lastPage=JsonDocument.Parse(details.Text??"")) if(lastPage.RootElement.GetProperty("entries").GetArrayLength()!=1) throw new IOException("Archive last page mismatch.");
+            await ClickHeadless("Check staged targets");
+            using(var matched=JsonDocument.Parse(details.Text??"")) if(!matched.RootElement.GetProperty("valid").GetBoolean()||matched.RootElement.GetProperty("newEntries").GetInt32()!=2) throw new IOException("Target matching result mismatch.");
         }
         Console.WriteLine("Workbench desktop buttons, actual bundled CLI, stage plan, disable and rollback passed headlessly.");
     }

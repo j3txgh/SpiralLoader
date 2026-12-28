@@ -67,4 +67,34 @@ public sealed class WorkbenchWadTests
         var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,"inspect-wad",archive]);
         Assert.NotEqual(0,r.ExitCode);
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MatchStagedWadNamesWithoutReadingOriginalPayload(bool caseMismatch)
+    {
+        using var temp=new TempDirectory();
+        string workspace=Path.Combine(temp.Path,"workspace"),archive=Path.Combine(temp.Path,"Root.wad");
+        WriteFixture(archive,2,1);
+        string tool=typeof(WorkbenchWadTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(a=>a.Key=="WorkbenchPath").Value!;
+        async Task<JsonDocument> Run(int code,params string[] args) {
+            var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,..args]);
+            Assert.True(r.ExitCode==code,r.Output);return JsonDocument.Parse(r.Output);
+        }
+        using var init=await Run(0,"init");using var pack=await Run(0,"create-resource","my-pack","GameData/Root.wad");
+        string folder=pack.RootElement.GetProperty("folder").GetString()!,assets=pack.RootElement.GetProperty("assetsFolder").GetString()!;
+        Directory.CreateDirectory(Path.Combine(assets,"Original"));
+        File.WriteAllText(Path.Combine(assets,"Original",caseMismatch?"Texture0000.dds":"texture0000.dds"),"Original test bytes");
+        File.WriteAllText(Path.Combine(assets,"Original","new.dds"),"New original test bytes");
+        using var profile=await Run(0,"create","demo");using var add=await Run(0,"add","demo",folder);
+        using var enable=await Run(0,"enable","demo","my-pack");using var stage=await Run(0,"stage","demo");
+        using var result=await Run(caseMismatch?1:0,"match-wad","demo","GameData/Root.wad",archive);
+        Assert.Equal(!caseMismatch,result.RootElement.GetProperty("valid").GetBoolean());
+        Assert.Equal(1,result.RootElement.GetProperty("newEntries").GetInt32());
+        Assert.Equal(caseMismatch?0:1,result.RootElement.GetProperty("exactReplacements").GetInt32());
+        if(caseMismatch)Assert.Contains(result.RootElement.GetProperty("entries").EnumerateArray(),e=>e.GetProperty("status").GetString()=="case-mismatch");
+        var directory=result.RootElement.GetProperty("archive");
+        byte[] all=File.ReadAllBytes(archive);int header=directory.GetProperty("headerBytes").GetInt32();
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(all.AsSpan(0,header))).ToLowerInvariant(),directory.GetProperty("headerSha256").GetString());
+    }
 }
