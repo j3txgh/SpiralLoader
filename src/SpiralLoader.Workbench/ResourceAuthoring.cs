@@ -40,7 +40,7 @@ static partial class Workbench
             !s.EndsWith('.')&&!s.EndsWith(' ')&&!s.Any(char.IsControl)&&!devices.Contains(s.Split('.')[0],StringComparer.OrdinalIgnoreCase)),"Invalid or nonportable resource entry.");
         return parts;
     }
-    static int AddOriginalResource(string workspace,string id,string source,string entry)
+    static int AddOriginalResource(string workspace,string id,string source,string entry,object? conversion=null)
     {
         Require(ID.IsMatch(id),"Choose a workbench-created pack id.");
         Require(Path.IsPathFullyQualified(source),"Select an absolute path to your original resource file.");
@@ -106,7 +106,7 @@ static partial class Workbench
         } finally {
             if(File.Exists(temporary))File.Delete(SafeFile(temporary));
         }
-        Print(new{added=true,id,entry=PathRules.Normalize(entry),resourcePath=destination,bytes=size,sha256=hash,
+        Print(new{added=true,id,entry=PathRules.Normalize(entry),resourcePath=destination,bytes=size,sha256=hash,conversion,
             scope="Original resource copied to authored pack only; no profile or stage changed.",next="Review edits before enabling and staging the updated pack."});
         return 0;
     }

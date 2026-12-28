@@ -205,6 +205,9 @@ public sealed class MainWindow:Window
             var result=await Client.Run("add-original-resource",resourceId.Text??"",originalFile.Text??"",originalEntry.Text??"");PresentResult(result);
         })));
 
+        filesPanel.Children.Add(Button("Convert PNG to new DDS",()=>Action("Convert original PNG",async()=>{
+            var result=await Client.Run("convert-original-png",resourceId.Text??"",originalFile.Text??"",originalEntry.Text??"");PresentResult(result);
+        })));
         var resourceEditFields=new StackPanel{Spacing=7};
         resourceEditFields.Children.Add(Button("Select listed original",SelectOriginalForEdit));
         resourceEditFields.Children.Add(selectedOriginal);
@@ -690,6 +693,8 @@ public sealed class MainWindow:Window
         }
         if(previewResource!=null){
             originalFile.Text=previewResource;originalEntry.Text="preview.png";await ClickHeadless("Add original resource");
+            originalEntry.Text="converted.dds";await ClickHeadless("Convert PNG to new DDS");
+            using(var converted=JsonDocument.Parse(details.Text??""))if(converted.RootElement.GetProperty("conversion").GetProperty("width").GetInt32()!=2||!resultHeadline.Text!.Contains("Converted original PNG"))throw new IOException("Original PNG conversion failed.");
             if(previewDds!=null){originalFile.Text=previewDds;originalEntry.Text="preview.dds";await ClickHeadless("Add original resource");}
             if(previewBc!=null){originalFile.Text=previewBc;originalEntry.Text="bc-preview.dds";await ClickHeadless("Add original resource");}
             profileName.Text="preview-profile";await ClickHeadless("Create profile");await ClickHeadless("Add pack to profile");
@@ -698,6 +703,11 @@ public sealed class MainWindow:Window
             stagedEntryFilter.Text="preview.png";RefreshStagedEntries();await ClickHeadless("Inspect original resource");
             if(previewBitmap==null||previewBitmap.PixelSize.Width!=2||previewBitmap.PixelSize.Height!=1||!texturePreview.IsVisible)
                 throw new IOException("Verified original PNG preview failed.");
+            stagedEntryFilter.Text="converted.dds";RefreshStagedEntries();await ClickHeadless("Inspect original resource");
+            if(previewBitmap is not WriteableBitmap convertedBitmap||convertedBitmap.PixelSize.Width!=2||convertedBitmap.PixelSize.Height!=1)throw new IOException("Converted original DDS preview failed.");
+            using(var convertedPixels=convertedBitmap.Lock()){
+                byte[] convertedRow=new byte[8];Marshal.Copy(convertedPixels.Address,convertedRow,0,8);if(!convertedRow.SequenceEqual(new byte[]{40,30,20,255,30,100,220,255}))throw new IOException("PNG to DDS decoded pixels did not match.");
+            }
             if(previewDds!=null){stagedEntryFilter.Text="preview.dds";RefreshStagedEntries();stagedEntries.SelectedItem="preview.dds";await ClickHeadless("Inspect original resource");
                 if(previewBitmap is not WriteableBitmap ddsBitmap||ddsBitmap.PixelSize.Width!=2||ddsBitmap.PixelSize.Height!=2||!texturePreview.IsVisible)throw new IOException("Verified original DDS preview failed.");
                 using var lockPixels=ddsBitmap.Lock();byte[] firstRow=new byte[8];Marshal.Copy(lockPixels.Address,firstRow,0,firstRow.Length);

@@ -72,6 +72,7 @@ internal sealed record ResultPresentation(string Headline,string[] Rows)
         }
         if(Has(result,"versions"))return new($"{Array(result,"versions").Length} verified resource backups.",Array(result,"versions").Select(e=>Text(e,"sha256")+" | "+Text(e,"bytes")+" bytes").ToArray());
         if(Has(result,"replaced"))return new(Text(result,"restored")=="True"?"Original resource restored from verified backup.":"Original resource replaced; previous bytes backed up.",["Entry: "+Text(result,"entry"),"Previous SHA-256: "+Text(result,"previousSha256"),"Current SHA-256: "+Text(result,"sha256"),"Review edits before staging; existing stages unchanged."]);
+        if(Has(result,"conversion")&&result.GetProperty("conversion").ValueKind==JsonValueKind.Object){var converted=result.GetProperty("conversion");return new($"Converted original PNG to DDS ({Text(converted,"width")} x {Text(converted,"height")}).",["Entry: "+Text(result,"entry"),"SHA-256: "+Text(result,"sha256"),"Original source PNG unchanged. Review edits before staging."]);}
         if(Has(result,"resourcePath"))return new("Original resource added. Review edits before staging the changed pack.",["Entry: "+Text(result,"entry"),Text(result,"resourcePath"),"SHA-256: "+Text(result,"sha256"),"Existing stages and profiles are unchanged."]);
         if(Has(result,"assetsFolder"))return new("Resource pack created. Add your own files, then add and enable the package.",[Text(result,"folder"),"Assets: "+Text(result,"assetsFolder"),"Target: "+Text(result,"archive")]);
         if(Has(result,"modsDirectory")){
