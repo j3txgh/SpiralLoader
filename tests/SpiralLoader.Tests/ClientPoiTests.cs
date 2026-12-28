@@ -114,4 +114,68 @@ public sealed class ClientPoiTests
         Assert.Equal(expected,ReadPoi(File.ReadAllBytes(output)));Assert.Equal(wad,File.ReadAllBytes(archive));
         using var verified=await Run("verify-client-pack","demo",revision,sha);
     }
+
+    [Fact]
+    public void IndependentMarkerShardsComposeAndRejectInvalidIdentity()
+    {
+        var (raw,first,second)=Fixture();byte[] wad=Wad(raw,true);
+        byte[] a=Patch("42"),b=Patch("99");
+        string pa=ClientPoiFile.ShardPath(Entry,a),pb=ClientPoiFile.ShardPath(Entry,b);
+        Assert.Equal(Entry+".patches/42.json",pa);Assert.Equal(Entry+".patches/99.json",pb);
+        using var source=new MemoryStream(wad,false);using var output=new MemoryStream();
+        var receipt=ClientTextureArchive.BuildResources(source,output,Sha(wad),[new(pa,a,Sha(a),Sha(raw)),new(pb,b,Sha(b),Sha(raw))],true);
+        byte[] expected=raw.ToArray();foreach(int at in new[]{first,second})
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(expected.AsSpan(at),12.25f);
+            BinaryPrimitives.WriteSingleLittleEndian(expected.AsSpan(at+4),-4);
+            BinaryPrimitives.WriteSingleLittleEndian(expected.AsSpan(at+8),3);
+        }
+        Assert.Equal(expected,ReadPoi(output.ToArray()));Assert.Single(receipt.Changes);
+        foreach(var replacements in new ClientResourceReplacement[][]{
+            [new(pa,a,Sha(a)),new(pb,a,Sha(a))],
+            [new(pa,a,Sha(a)),new(PatchEntry,b,Sha(b))],
+            [new(pa,a,Sha(a),Sha(raw)),new(pb,b,Sha(b),new string('0',64))],
+            [new(pa,a,Sha(a)),new(pa,a,Sha(a))]})
+        {
+            using var bad=new MemoryStream();
+            Assert.Throws<InvalidDataException>(()=>ClientTextureArchive.BuildResources(source,bad,Sha(wad),replacements,true));
+            Assert.Equal(0,bad.Length);
+        }
+    }
+    [Fact]
+    public async Task SeparateMarkerModsComposeAndRespectAssetConflicts()
+    {
+        using var temp=new TempDirectory();string workspace=Path.Combine(temp.Path,"workbench"),archive=Path.Combine(temp.Path,"Root.wad");
+        var (raw,first,second)=Fixture();byte[] wad=Wad(raw,true);File.WriteAllBytes(archive,wad);
+        string tool=typeof(ClientPoiTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a=>a.Key=="WorkbenchPath").Value!;
+        async Task<JsonDocument> Run(params string[] args){var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,..args]);Assert.True(r.ExitCode==0,r.Output);return JsonDocument.Parse(r.Output);}
+        async Task Reject(params string[] args){var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,..args]);Assert.NotEqual(0,r.ExitCode);}
+        using var init=await Run("init");using var profile=await Run("create","demo");
+        foreach(var (id,goal) in new[]{("first-mark","42"),("second-mark","99"),("third-mark","42")})
+        {
+            string patch=Path.Combine(temp.Path,id+".json");File.WriteAllBytes(patch,Patch(goal));
+            using var pack=await Run("create-resource",id,"GameData/Root.wad");
+            using var add=await Run("add-client-poi-marker",id,patch,Entry);
+            using var pin=await Run("pin-client-resource",id,archive,Sha(wad),add.RootElement.GetProperty("entry").GetString()!);
+            using var attach=await Run("add-authored","demo",id);
+            if(id!="third-mark"){using var enable=await Run("enable","demo",id);}
+        }
+        using var stage=await Run("stage","demo");string revision=stage.RootElement.GetProperty("revision").GetString()!;
+        using var preview=await Run("stage-assets","demo");Assert.Equal(2,preview.RootElement.GetProperty("entries").GetArrayLength());
+        using var reference=await Run("record-wad-reference","demo","GameData/Root.wad",archive,revision);
+        using var build=await Run("build-client-pack","demo",revision,"GameData/Root.wad",archive,Sha(wad));
+        var result=build.RootElement;string folder=result.GetProperty("packPath").GetString()!;
+        string output=Path.Combine(folder,result.GetProperty("archives")[0].GetProperty("File").GetString()!);
+        byte[] expected=raw.ToArray();foreach(int at in new[]{first,second})
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(expected.AsSpan(at),12.25f);
+            BinaryPrimitives.WriteSingleLittleEndian(expected.AsSpan(at+4),-4);
+            BinaryPrimitives.WriteSingleLittleEndian(expected.AsSpan(at+8),3);
+        }
+        Assert.Equal(expected,ReadPoi(File.ReadAllBytes(output)));
+        using var verify=await Run("verify-client-pack","demo",revision,result.GetProperty("receiptSha256").GetString()!);
+        using var third=await Run("enable","demo","third-mark");using var next=await Run("stage","demo");
+        await Reject("stage-assets","demo");
+        Assert.Equal(wad,File.ReadAllBytes(archive));
+    }
 }

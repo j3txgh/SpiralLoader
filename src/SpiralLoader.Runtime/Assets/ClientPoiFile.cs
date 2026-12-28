@@ -46,12 +46,29 @@ internal sealed class ClientPoiFile
     {
         for(int i=0;i<3;i++)Need(float.IsFinite(BinaryPrimitives.ReadSingleLittleEndian(Take(4))),"Invalid POI position.");
     }
+    static bool ValidId(string value,out ulong id)
+        =>ulong.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out id)&&id.ToString(CultureInfo.InvariantCulture)==value;
+    internal static string? ShardTarget(string path)
+    {
+        const string separator=".poi.patches/";
+        int i=path.IndexOf(separator,StringComparison.Ordinal);
+        if(i<0)return null;
+        string target=path[..(i+4)],suffix=path[(i+separator.Length)..];
+        return Manifest.PathRules.IsSafeRelativePath(target)&&suffix.EndsWith(".json",StringComparison.Ordinal)&&ValidId(suffix[..^5],out _)?target:null;
+    }
     internal static string? TargetForPatch(string path)
     {
         const string suffix=".poi.patch.json";
-        if(!path.EndsWith(suffix,StringComparison.Ordinal))return null;
+        if(!path.EndsWith(suffix,StringComparison.Ordinal))return ShardTarget(path);
         string target=path[..^".patch.json".Length];
         return Manifest.PathRules.IsSafeRelativePath(target)?target:null;
+    }
+    internal static string ShardPath(string target,byte[] patch)
+    {
+        Need(target.EndsWith(".poi",StringComparison.Ordinal)&&Manifest.PathRules.IsSafeRelativePath(target),"Expected an exact POI target.");
+        var edits=ReadPatch(patch);
+        Need(edits.Count==1,"A POI marker shard must contain one goal.");
+        return target+".patches/"+edits.Single().Key.ToString(CultureInfo.InvariantCulture)+".json";
     }
     internal static ClientPoiFile Parse(byte[] bytes)
     {
@@ -88,7 +105,7 @@ internal sealed class ClientPoiFile
             .Select(x=>new ClientPoiMarker(x.Key.ToString(CultureInfo.InvariantCulture),x.Value.Zone)).ToArray();
         return(zones,markers.Count,page,offset+page.Length<markers.Count?offset+page.Length:null);
     }
-    internal byte[] Apply(byte[] patch)
+    static Dictionary<ulong,float[]> ReadPatch(byte[] patch)
     {
         Need(patch.Length is >0 and <=1024*1024,"POI marker patch exceeds bounds.");
         using var doc=JsonDocument.Parse(patch,new JsonDocumentOptions{MaxDepth=8});
@@ -103,21 +120,45 @@ internal sealed class ClientPoiFile
         var schema=doc.RootElement.GetProperty("schema");Need(schema.ValueKind==JsonValueKind.Number&&schema.TryGetInt32(out int version)&&version==1,"Unsupported POI patch schema.");
         var list=doc.RootElement.GetProperty("markers");
         Need(list.ValueKind==JsonValueKind.Array&&list.GetArrayLength() is >0 and <=128,"Expected up to 128 original marker positions.");
-        var edited=bytes.ToArray();var seen=new HashSet<ulong>();
+        var edits=new Dictionary<ulong,float[]>();
         foreach(var item in list.EnumerateArray())
         {
             Fields(item,"id","position");var name=item.GetProperty("id");
             Need(name.ValueKind==JsonValueKind.String,"POI goal ID must be an exact decimal string.");
             string idText=name.GetString()!;
-            Need(ulong.TryParse(idText,NumberStyles.None,CultureInfo.InvariantCulture,out ulong id)&&id.ToString(CultureInfo.InvariantCulture)==idText&&seen.Add(id)&&markers.ContainsKey(id),"POI goal ID must be exact, existing and unique.");
+            Need(ValidId(idText,out ulong id)&&!edits.ContainsKey(id),"POI goal ID must be exact and unique.");
             var vector=item.GetProperty("position");Need(vector.ValueKind==JsonValueKind.Array&&vector.GetArrayLength()==3,"Expected three original coordinates.");
-            int at=markers[id].Offset;
+            float[] position=new float[3];int at=0;
             foreach(var coord in vector.EnumerateArray())
             {
                 Need(coord.ValueKind==JsonValueKind.Number,"POI coordinate must be numeric.");
                 Need(coord.TryGetSingle(out float f)&&float.IsFinite(f)&&Math.Abs(f)<=10_000_000,"POI coordinate out of bounds.");
-                BinaryPrimitives.WriteSingleLittleEndian(edited.AsSpan(at),f);at+=4;
+                position[at++]=f;
             }
+            edits.Add(id,position);
+        }
+        return edits;
+    }
+    internal static byte[] MergeShards(IEnumerable<(string Path,byte[] Patch)> shards,string target)
+    {
+        var edits=new SortedDictionary<ulong,float[]>();
+        foreach(var shard in shards)
+        {
+            Need(ShardPath(target,shard.Patch)==shard.Path,"POI shard filename does not match exact goal ID.");
+            var marker=ReadPatch(shard.Patch).Single();
+            Need(edits.TryAdd(marker.Key,marker.Value)&&edits.Count<=128,"Duplicate POI marker shard or too many goals.");
+        }
+        var bytes=JsonSerializer.SerializeToUtf8Bytes(new{schema=1,markers=edits.Select(e=>new{id=e.Key.ToString(CultureInfo.InvariantCulture),position=e.Value})});
+        Need(bytes.Length<=1024*1024,"Combined POI marker patch exceeds bounds.");
+        return bytes;
+    }
+    internal byte[] Apply(byte[] patch)
+    {
+        byte[] edited=bytes.ToArray();
+        foreach(var (id,position) in ReadPatch(patch))
+        {
+            Need(markers.TryGetValue(id,out var marker),"POI goal ID must exist in reviewed data.");
+            for(int axis=0;axis<3;axis++)BinaryPrimitives.WriteSingleLittleEndian(edited.AsSpan(marker.Offset+axis*4),position[axis]);
         }
         _=Parse(edited);
         return edited;

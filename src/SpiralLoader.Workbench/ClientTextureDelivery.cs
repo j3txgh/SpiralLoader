@@ -85,22 +85,23 @@ static partial class Workbench
         return (token, pinned, replacements);
     }
 
-    static int AddClientLocaleRecord(string workspace,string id,string source,string target)
+    static int AddClientRecord(string workspace,string id,string source,string target,bool poi)
     {
         AuthoredPackPath(workspace,id);
-        Require(Path.IsPathFullyQualified(source),"Choose an absolute path to original locale patch JSON.");
+        Require(Path.IsPathFullyQualified(source),"Choose an absolute path to original record patch JSON.");
         PortableResourceParts(target);
         using var input=File.OpenRead(SafeFile(source));
-        Require(input.Length is >0 and <=1024*1024,"Expected bounded original locale patch JSON.");
+        Require(input.Length is >0 and <=1024*1024,"Expected bounded original record patch JSON.");
         byte[] patch=new byte[(int)input.Length];
         input.ReadExactly(patch);
-        Require(input.ReadByte()==-1,"Locale source changed during read.");
-        string entry=ClientLocaleFile.ShardPath(PathRules.Normalize(target),patch);
-        string temp=Path.Combine(SafeDir(Path.Combine(workspace,"authored")),"locale-shard-"+Guid.NewGuid().ToString("N")+".tmp");
+        Require(input.ReadByte()==-1,"Record source changed during read.");
+        string entry=poi?ClientPoiFile.ShardPath(PathRules.Normalize(target),patch):ClientLocaleFile.ShardPath(PathRules.Normalize(target),patch);
+        string temp=Path.Combine(SafeDir(Path.Combine(workspace,"authored")),"client-record-"+Guid.NewGuid().ToString("N")+".tmp");
         try
         {
             using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){file.Write(patch);file.Flush(true);}
-            return AddOriginalResource(workspace,id,temp,entry,new{localeTarget=target,recordCount=1});
+            object metadata=poi?new{poiTarget=target,recordCount=1}:new{localeTarget=target,recordCount=1};
+            return AddOriginalResource(workspace,id,temp,entry,metadata);
         }
         finally{if(File.Exists(temp))File.Delete(SafeFile(temp));}
     }

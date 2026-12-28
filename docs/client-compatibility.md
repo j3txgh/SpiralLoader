@@ -342,3 +342,25 @@ layout and preserves every byte apart from the selected 12-byte position
 fields. This is **source-backed format and synthetic-fixture support**, not
 native acceptance of any particular game zone or evidence of working
 custom quests. Reference: [Imcodec.POI pinned source](https://github.com/Jooty/Imcodec/tree/58022ba25c36a9be6132c6f044b6dc9ba7220f0f/src/Imcodec.POI).
+
+For independently compatible marker mods, use the same JSON with exactly
+one marker and `add-client-poi-marker <pack-id> <absolute-original-json>
+<existing.poi>` instead of the aggregate import. The generated contribution
+path is `<existing.poi>.patches/<canonical-decimal-goal-ID>.json`. Distinct
+goal positions can be combined; overlapping unordered mods conflict, and
+explicit load ordering selects the winning position. If pinned, all
+contributing goal patches must agree on the original entry hash. Aggregate
+and individual marker patches cannot mix for the same entry.
+
+Independent compatibility check (synthetic data): the three exact pinned
+Imcodec.POI source files were compiled separately. The upstream writer
+generated a 265-byte POI with two zones, two goals (including the maximum
+unsigned 64-bit ID), interactive goals, a teleporter, adjectives, and mobs.
+SpiralLoader built a compressed WAD with two independent original marker
+mods. The upstream parser and writer both verified the resulting complete
+POI against the independently edited upstream object, with exact byte
+equality. Original SHA-256:
+`72a162d7a16ea59e094b3dbbd17ff0c403805036f72f494fdb8e622126d1fad3`;
+patched SHA-256:
+`85a5e39517854c01f0128a15e32e83233536c437b30bc32ff35d6d53a4f93fdd`.
+No proprietary POI was used, so native acceptance remains separate.

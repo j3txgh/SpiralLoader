@@ -267,7 +267,7 @@ internal static class ClientTextureArchive
             Need(ValidSha(replacement.Sha256)&&Sha(replacement.Data)==replacement.Sha256,"Replacement hash mismatch.");
             Need(replacement.ExpectedOriginalSha256==null||ValidSha(replacement.ExpectedOriginalSha256),"Invalid expected original entry SHA.");
             var name=replacement.Entry.Replace('\\','/');
-            string? target=allowExtendedResources?ClientLocaleFile.ShardTarget(name):null;
+            string? target=allowExtendedResources?(ClientLocaleFile.ShardTarget(name)??ClientPoiFile.ShardTarget(name)):null;
             if(target==null)contributions.Add(replacement);
             else
             {
@@ -277,11 +277,13 @@ internal static class ClientTextureArchive
         }
         foreach(var (target,list) in shards)
         {
-            Need(!contributions.Any(r=>ClientLocaleFile.TargetForPatch(r.Entry.Replace('\\','/'))?.Equals(target,StringComparison.OrdinalIgnoreCase)==true),
-                "Do not mix whole locale patches and individual locale shards for the same entry.");
+            string? Actual(string path)=>ClientLocaleFile.TargetForPatch(path)??ClientPoiFile.TargetForPatch(path);
+            Need(!contributions.Any(r=>Actual(r.Entry.Replace('\\','/'))?.Equals(target,StringComparison.OrdinalIgnoreCase)==true),
+                "Do not mix aggregate client patches and individual record shards for the same entry.");
             var pins=list.Select(r=>r.Pin).Where(p=>p!=null).Distinct(StringComparer.Ordinal).ToArray();
-            Need(pins.Length<=1,"Locale mods require different original entry hashes.");
-            byte[] patch=ClientLocaleFile.MergeShards(list.Select(r=>(r.Path,r.Patch)),target);
+            Need(pins.Length<=1,"Client record mods require different original entry hashes.");
+            var records=list.Select(r=>(r.Path,r.Patch));
+            byte[] patch=target.EndsWith(".poi",StringComparison.Ordinal)?ClientPoiFile.MergeShards(records,target):ClientLocaleFile.MergeShards(records,target);
             contributions.Add(new(target+".patch.json",patch,Sha(patch),pins.SingleOrDefault()));
         }
         var entries = Directory(source);
