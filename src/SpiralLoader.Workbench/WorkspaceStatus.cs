@@ -22,7 +22,7 @@ static partial class Workbench
     }
     static int WorkspaceStatus(string workspace)
     {
-        var stores=new[]{MeasureStore(workspace,"authored",null),MeasureStore(workspace,"staged",StageLimit),MeasureStore(workspace,"authored-exports",StageLimit)};
+        var stores=new[]{MeasureStore(workspace,"authored",null),MeasureStore(workspace,"staged",StageLimit),MeasureStore(workspace,"authored-exports",StageLimit),MeasureStore(workspace,"authoring-backups",StageLimit)};
         int profileCount=Directory.EnumerateFiles(workspace,"*.json").Take(1025).Count();
         Require(profileCount<=1024,"Workspace profile inventory exceeds cap.");
         Print(new{workspace,profileCount,stores,
