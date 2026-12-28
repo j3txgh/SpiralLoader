@@ -90,6 +90,11 @@ public sealed class MainWindow:Window
     readonly TextBox wadFile=new(){Watermark="Local WAD file"};
     readonly TextBox wadSearch=new(){Watermark="Search entry names"};
     readonly ComboBox stagedWadTargets=new(){HorizontalAlignment=HorizontalAlignment.Stretch,PlaceholderText="Select staged archive"};
+    readonly ComboBox stagedEntries=new(){HorizontalAlignment=HorizontalAlignment.Stretch,PlaceholderText="Select original staged entry"};
+    readonly TextBox stagedEntryFilter=new(){Watermark="Filter staged entries"};
+    readonly TextBlock stagedEntryCount=new(){TextWrapping=TextWrapping.Wrap,FontSize=12};
+    readonly Expander stagedEntryInspector=new(){Header="Inspect staged resource",IsExpanded=false};
+    (string target,string entry)[] knownEntries=[];
     string? wadTargetWorkspace,wadTargetProfile,wadTargetRevision;
     int? wadNext; string? previousWad,previousSearch;
     readonly ComboBox profiles=new(){MinWidth=130,HorizontalAlignment=HorizontalAlignment.Stretch};
@@ -111,7 +116,7 @@ public sealed class MainWindow:Window
     {
         Title="SpiralLoader | Mod Workbench"; Width=1050;Height=730;MinWidth=740;MinHeight=520;
         Background=new SolidColorBrush(Color.Parse("#181525"));
-        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(authoredPacks,"Existing authored resource packs"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts"); AutomationProperties.SetName(stagedWadTargets,"Reviewed staged archive target"); AutomationProperties.SetName(originalFile,"Original resource file"); AutomationProperties.SetName(originalEntry,"Relative resource entry"); AutomationProperties.SetName(metadataName,"Pack display name"); AutomationProperties.SetName(metadataVersion,"Pack version"); AutomationProperties.SetName(metadataDescription,"Pack description");
+        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(authoredPacks,"Existing authored resource packs"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts"); AutomationProperties.SetName(stagedWadTargets,"Reviewed staged archive target"); AutomationProperties.SetName(stagedEntries,"Staged original resource entries"); AutomationProperties.SetName(stagedEntryFilter,"Filter staged original entries"); AutomationProperties.SetName(originalFile,"Original resource file"); AutomationProperties.SetName(originalEntry,"Relative resource entry"); AutomationProperties.SetName(metadataName,"Pack display name"); AutomationProperties.SetName(metadataVersion,"Pack version"); AutomationProperties.SetName(metadataDescription,"Pack description");
         var root=new Grid{Margin=new Thickness(18),RowDefinitions=new RowDefinitions("Auto,Auto,Auto,*,Auto")};
         var header=new StackPanel{Spacing=4};
         header.Children.Add(new TextBlock{Text="SPIRALLOADER",FontSize=13,FontWeight=FontWeight.SemiBold,Foreground=new SolidColorBrush(Color.Parse("#C5A76A"))});
@@ -186,6 +191,11 @@ public sealed class MainWindow:Window
         archivePanel.Children.Add(Button("Build original test WAD",()=>OriginalWadAction(false)));
         archivePanel.Children.Add(Button("Verify original test WAD",()=>OriginalWadAction(true)));
         archivePanel.Children.Add(new Separator());
+        var inspectorFields=new StackPanel{Spacing=7};
+        inspectorFields.Children.Add(stagedEntryFilter);inspectorFields.Children.Add(stagedEntryCount);inspectorFields.Children.Add(stagedEntries);
+        inspectorFields.Children.Add(Button("Inspect original resource",InspectOriginalResource));
+        stagedEntryInspector.Content=inspectorFields;archivePanel.Children.Add(stagedEntryInspector);
+        archivePanel.Children.Add(new Separator());
         archivePanel.Children.Add(Heading("Inspect a local archive"));
         archivePanel.Children.Add(wadFile);archivePanel.Children.Add(Button("Browse WAD",BrowseWad));
         archivePanel.Children.Add(wadSearch);archivePanel.Children.Add(Button("Search archive",()=>InspectWadPage(false)));
@@ -229,6 +239,8 @@ public sealed class MainWindow:Window
         root.Children.Add(footer);Grid.SetRow(footer,4);
         Content=root;
         workspace.TextChanged+=(_,_)=>{ClearWadTargets();authoredPacks.ItemsSource=Array.Empty<string>();authoredPacks.SelectedItem=null;resourceId.Text="";profiles.ItemsSource=Array.Empty<string>();profiles.SelectedItem=null;mods.ItemsSource=Array.Empty<PackageRow>();};
+        stagedWadTargets.SelectionChanged+=(_,_)=>RefreshStagedEntries();
+        stagedEntryFilter.TextChanged+=(_,_)=>RefreshStagedEntries();
         authoredPacks.SelectionChanged+=(_,_)=>{if(authoredPacks.SelectedItem is string id)resourceId.Text=id;};
         profiles.SelectionChanged+=(_,_)=>ClearWadTargets();
         profiles.SelectionChanged+=async (_,_)=>{if(!busy&&CurrentProfile!=null) await Action("Read profile",RefreshMods);};
@@ -241,12 +253,12 @@ public sealed class MainWindow:Window
         button.Click+=async (_,_)=>await execute();actions.Add(button);return button;
     }
     async Task Action(string label,Func<Task> execute) {
-        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;authoredPacks.IsEnabled=false;metadataName.IsEnabled=false;metadataVersion.IsEnabled=false;metadataDescription.IsEnabled=false;
+        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;authoredPacks.IsEnabled=false;metadataName.IsEnabled=false;metadataVersion.IsEnabled=false;metadataDescription.IsEnabled=false;stagedEntries.IsEnabled=false;stagedEntryFilter.IsEnabled=false;
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(WorkbenchCommandException e) when(e.Result is JsonElement result) {status.Text=label+" failed. "+e.Message;PresentResult(result);}
         catch(Exception e){status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
-        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;}
+        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;}
     }
     void PresentResult(JsonElement result) {
         details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
@@ -298,7 +310,23 @@ public sealed class MainWindow:Window
         var page=result.GetProperty("nextOffset"); wadNext=page.ValueKind==JsonValueKind.Number?page.GetInt32():null;
         PresentResult(result);
     });
+    void RefreshStagedEntries() {
+        string? target=stagedWadTargets.SelectedItem as string;
+        string search=stagedEntryFilter.Text??"";
+        var matching=knownEntries.Where(e=>e.target==target&&e.entry.Contains(search,StringComparison.OrdinalIgnoreCase)).Select(e=>e.entry).OrderBy(e=>e,StringComparer.Ordinal).ToArray();
+        string? previous=stagedEntries.SelectedItem as string;
+        string[] choices=matching.Take(500).ToArray();stagedEntries.ItemsSource=choices;
+        stagedEntries.SelectedItem=choices.Contains(previous??"")?previous:choices.Length==1?choices[0]:null;
+        stagedEntryCount.Text=matching.Length>500?$"{matching.Length} entries; filter to narrow results.":$"{matching.Length} matching entries";
+    }
+    async Task InspectOriginalResource()=>await Action("Inspect original resource",async()=>{
+        if(CurrentProfile is not string profile||stagedWadTargets.SelectedItem is not string target||stagedEntries.SelectedItem is not string entry||
+            wadTargetWorkspace!=workspace.Text||wadTargetProfile!=profile||wadTargetRevision==null)
+            throw new InvalidOperationException("Load staged archive targets and select an original entry first.");
+        var result=await Client.Run("inspect-original",profile,target,entry,wadTargetRevision);PresentResult(result);
+    });
     void ClearWadTargets() {
+        knownEntries=[];stagedEntries.ItemsSource=Array.Empty<string>();stagedEntries.SelectedItem=null;stagedEntryCount.Text="Load staged archive targets first.";
         stagedWadTargets.ItemsSource=Array.Empty<string>();stagedWadTargets.SelectedItem=null;
         wadTargetWorkspace=wadTargetProfile=wadTargetRevision=null;
     }
@@ -306,14 +334,14 @@ public sealed class MainWindow:Window
         ClearWadTargets();
         if(CurrentProfile is not string profile)throw new InvalidOperationException("Select a profile.");
         var result=await Client.Run("stage-assets",profile); PresentResult(result);
-        var targets=result.GetProperty("entries").EnumerateArray()
-            .Where(x=>x.GetProperty("kind").GetString()=="Wad")
-            .Select(x=>x.GetProperty("target").GetString()!)
+        knownEntries=result.GetProperty("entries").EnumerateArray().Where(x=>x.GetProperty("kind").GetString()=="Wad")
+            .Select(x=>(x.GetProperty("target").GetString()!,x.GetProperty("entryPath").GetString()!)).ToArray();
+        var targets=knownEntries.Select(x=>x.target)
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
         if(targets.Length==0)throw new InvalidOperationException("No staged WAD resources. Create and stage an original resource pack.");
         stagedWadTargets.ItemsSource=targets;
         if(targets.Length==1)stagedWadTargets.SelectedItem=targets[0];
-        wadTargetWorkspace=workspace.Text;wadTargetProfile=profile;wadTargetRevision=result.GetProperty("revision").GetString();
+        wadTargetWorkspace=workspace.Text;wadTargetProfile=profile;wadTargetRevision=result.GetProperty("revision").GetString();RefreshStagedEntries();
     });
     async Task OriginalWadAction(bool verify)=>await Action(verify?"Verify original test WAD":"Build original test WAD",async()=>{
         if(CurrentProfile is not string profile||stagedWadTargets.SelectedItem is not string target||
@@ -420,6 +448,10 @@ public sealed class MainWindow:Window
         using(var verified=JsonDocument.Parse(details.Text??"")) if(!verified.RootElement.GetProperty("valid").GetBoolean()) throw new IOException("Resource export was not verified.");
         await ClickHeadless("Load staged archive targets");
         if(stagedWadTargets.SelectedItem as string!="GameData/Root.wad")throw new IOException("Staged archive target selection failed.");
+        stagedEntryInspector.IsExpanded=true;stagedEntryFilter.Text="original.txt";RefreshStagedEntries();
+        if(stagedEntries.SelectedItem as string!="original.txt")throw new IOException("Original resource filter did not select the staged entry.");
+        await ClickHeadless("Inspect original resource");
+        using(var inspected=JsonDocument.Parse(details.Text??""))if(inspected.RootElement.GetProperty("texture").GetProperty("headerStatus").GetString()!="not-inspected"||!resultHeadline.Text!.Contains("TXT"))throw new IOException("Original resource inspection failed.");
         await ClickHeadless("Build original test WAD");
         string archiveHash;
         using(var built=JsonDocument.Parse(details.Text??"")){
