@@ -155,7 +155,7 @@ static partial class Workbench
     {
         try
         {
-            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|list-authored|read-authored <id>|edit-authored <id> <version> <name> <description>|create-resource <id> <archive>|add-original-resource <id> <absolute-file> <entry>|inspect-wad <absolute-file> [search] [offset]|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|add-authored <profile> <id>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets|export-resources|verify-resources <profile>|match-wad <profile> <target> <absolute-file>|build-wad|verify-wad <profile> <target> [expected-revision]");
+            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|list-authored|read-authored <id>|edit-authored <id> <version> <name> <description> [expected-hash]|create-resource <id> <archive>|add-original-resource <id> <absolute-file> <entry>|inspect-wad <absolute-file> [search] [offset]|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|add-authored <profile> <id>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets|export-resources|verify-resources <profile>|match-wad <profile> <target> <absolute-file>|build-wad|verify-wad <profile> <target> [expected-revision]");
             string root=Path.GetFullPath(args[0]), cmd=args[1];
             if(cmd=="init")
             {
@@ -169,7 +169,7 @@ static partial class Workbench
             using var guard=new FileStream(lockfile,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
             if(cmd=="list"){Require(args.Length==2,"list takes no arguments");Print(Directory.GetFiles(root,"*.json").Select(Path.GetFileNameWithoutExtension).Order().ToArray());return 0;}
             if(cmd=="read-authored"){Require(args.Length==3,"read-authored requires an authored pack id.");return ReadAuthoredMetadata(root,args[2]);}
-            if(cmd=="edit-authored"){Require(args.Length==6,"edit-authored requires a pack id, version, name and description.");return EditAuthoredMetadata(root,args[2],args[3],args[4],args[5]);}
+            if(cmd=="edit-authored"){Require(args.Length is 6 or 7,"edit-authored requires a pack id, version, name and description.");return EditAuthoredMetadata(root,args[2],args[3],args[4],args[5],args.Length==7?args[6]:null);}
             if(cmd=="list-authored"){Require(args.Length==2,"list-authored takes no arguments.");return ListAuthoredPacks(root);}
             if(cmd=="inspect-wad"){Require(args.Length is >=3 and <=5,"inspect-wad requires a local file and optional search/page offset.");int skip=0;Require(args.Length<5||int.TryParse(args[4],out skip),"Invalid page offset.");return InspectWad(args[2],args.Length>=4?args[3]:"",skip);}
             if(cmd=="add-original-resource"){Require(args.Length==5,"Choose a pack id, original source and relative entry.");return AddOriginalResource(root,args[2],args[3],args[4]);}

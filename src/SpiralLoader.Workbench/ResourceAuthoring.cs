@@ -138,12 +138,13 @@ static partial class Workbench
     static int ReadAuthoredMetadata(string workspace,string id)
     {
         var folder=AuthoredPackPath(workspace,id);
-        var m=Manifest(folder);
-        Print(new{id=m.Id,name=m.Name,description=m.Description,version=m.Version.ToString(),target=m.Assets[0].Target,folder,
+        byte[] bytes=File.ReadAllBytes(SafeFile(Path.Combine(folder,"spiralmod.json")));
+        var parsed=ManifestParser.Parse(System.Text.Encoding.UTF8.GetString(bytes));Require(parsed.Succeeded,"Authored manifest changed.");var m=parsed.Manifest!;
+        Print(new{id=m.Id,name=m.Name,description=m.Description,version=m.Version.ToString(),target=m.Assets[0].Target,folder,sha256=Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
             scope="Local authored manifest metadata; no stage or profile changed."});return 0;
     }
 
-    static int EditAuthoredMetadata(string workspace,string id,string version,string name,string description)
+    static int EditAuthoredMetadata(string workspace,string id,string version,string name,string description,string? expectedHash)
     {
         string folder=AuthoredPackPath(workspace,id);
         Require(name.Trim().Length is >0 and <=128&&!name.Any(char.IsControl),"Display name must be 1-128 printable characters.");
@@ -151,6 +152,7 @@ static partial class Workbench
         Require(SpiralLoader.Api.Versioning.SemanticVersion.TryParse(version,out var parsed)&&version==parsed.ToString(),"Enter a valid semantic version (for example 0.2.0).");
         string path=SafeFile(Path.Combine(folder,"spiralmod.json"));
         byte[] original=File.ReadAllBytes(path);
+        Require(expectedHash==null||expectedHash==Convert.ToHexString(SHA256.HashData(original)).ToLowerInvariant(),"Manifest changed since loading; reopen it first.");
         var node=JsonNode.Parse(original,documentOptions:new JsonDocumentOptions{AllowTrailingCommas=true,CommentHandling=JsonCommentHandling.Skip,MaxDepth=32}) as JsonObject;
         Require(node!=null,"Invalid authored manifest.");
         node!["name"]=name.Trim();node["description"]=description;node["version"]=version;

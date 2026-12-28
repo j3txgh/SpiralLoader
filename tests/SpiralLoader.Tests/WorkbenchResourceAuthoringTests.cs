@@ -62,7 +62,8 @@ public sealed class WorkbenchResourceAuthoringTests
         Assert.Equal("0.1.0",meta.RootElement.GetProperty("version").GetString());
         await Reject("edit-authored","my-pack","invalid","Original pack","Description");
         Assert.Equal(originalManifest,File.ReadAllBytes(Path.Combine(folder,"spiralmod.json")));
-        using var edited=await Run("edit-authored","my-pack","0.2.0","My Original Pack","Updated original resources.");
+        await Reject("edit-authored","my-pack","0.2.0","Original pack","Description",new string('0',64));
+        using var edited=await Run("edit-authored","my-pack","0.2.0","My Original Pack","Updated original resources.",meta.RootElement.GetProperty("sha256").GetString()!);
         Assert.Equal("My Original Pack",edited.RootElement.GetProperty("name").GetString());
         using var changed=await Run("read-authored","my-pack");
         Assert.Equal("0.2.0",changed.RootElement.GetProperty("version").GetString());

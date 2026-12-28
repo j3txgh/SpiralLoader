@@ -29,6 +29,7 @@ internal sealed record ResultPresentation(string Headline,string[] Rows)
                 .Concat(entries.Select(e=>$"{Text(e,"target")} / {Text(e,"entryPath")}  |  {Text(e,"modId")}")).ToArray();
             return new($"{entries.Length} resource entries | {conflicts.Length} unresolved conflicts.",rows);
         }
+        if(Has(result,"name")&&Has(result,"version")&&Has(result,"target"))return new(Has(result,"edited")?"Pack details saved. Review edits before staging.":"Authored pack details loaded.",[Text(result,"name")+" | "+Text(result,"version"),Text(result,"description"),"Target: "+Text(result,"target")]);
         if(Has(result,"packs")){
             var packs=Array(result,"packs");return new($"{packs.Length} authored packs found.",packs.Select(p=>$"{Text(p,"id")} | {(Text(p,"valid")=="True"?"Available":Text(p,"error"))}").ToArray());
         }
