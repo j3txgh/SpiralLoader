@@ -14,7 +14,7 @@ static partial class Workbench
     record ClientEntryPins(int schema,ClientEntryPin[] entries);
 
     static string? SupportedClientTarget(string contribution)
-        => ClientLocaleFile.TargetForPatch(contribution) ??
+        => ClientLocaleFile.TargetForPatch(contribution) ?? ClientPoiFile.TargetForPatch(contribution) ??
            (contribution.EndsWith(".dds",StringComparison.OrdinalIgnoreCase)||contribution.EndsWith(".wav",StringComparison.OrdinalIgnoreCase)?contribution:null);
 
     static Dictionary<(string Archive,string Contribution),string> ReadClientPins(string folder,ModManifest manifest)
@@ -98,6 +98,7 @@ static partial class Workbench
         using var source=File.OpenRead(SafeFile(archive));
         string hash=entry!.EndsWith(".dds",StringComparison.OrdinalIgnoreCase)?ClientTextureArchive.Inspect(source,baseSha,entry).TextureSha256:
             entry.EndsWith(".wav",StringComparison.OrdinalIgnoreCase)?ClientTextureArchive.InspectSound(source,baseSha,entry).SoundSha256:
+            entry.EndsWith(".poi",StringComparison.Ordinal)?ClientTextureArchive.InspectPoi(source,baseSha,entry,0).PoiSha256:
             ClientTextureArchive.InspectLocale(source,baseSha,entry,"",0).LocaleSha256;
         Require(Inspect(folder).Sha256==oldDigest,"Authored pack changed during review.");
         pins.Add((targetArchive,contribution),hash);

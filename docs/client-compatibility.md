@@ -313,3 +313,32 @@ remains identical and the new archive itself is explicitly reviewed.
 Multiple locale record pins for the same entry must agree. Unpinned legacy
 packs retain their previous behavior; inspect staged asset metadata for pins.
 The pin is a compatibility guard, not a signature or a native playtest.
+
+### Original zone marker position edits (POI)
+
+The source-backed POI format describes zone names, goals, interactable data,
+teleporters, adjectives and mobs. SpiralLoader supports a narrow original
+position-edit subset for existing POI goal markers. It does not modify
+teleporters, movement, server state, goal identity, zone membership, or
+interaction/collection flags. Inspect an explicit locally supplied existing
+`.poi` entry:
+
+```text
+dotnet SpiralLoader.Workbench.dll <workspace> inspect-client-poi <absolute-local-base.wad> <base-sha256> <existing.poi> [offset]
+```
+
+This returns existing goal and zone identifiers, counts, and hashes.
+Author a JSON file using original coordinates (example synthetic goal ID):
+
+```json
+{"schema":1,"markers":[{"id":"42","position":[12.25,-4,3]}]}
+```
+
+Import via `add-original-resource` at the exact existing entry path plus
+`.patch.json` (for example `Maps/Example.poi.patch.json`), optionally pin it
+with `pin-client-resource`, then stage, record the WAD reference and build
+the client resource pack as usual. The parser checks the complete known
+layout and preserves every byte apart from the selected 12-byte position
+fields. This is **source-backed format and synthetic-fixture support**, not
+native acceptance of any particular game zone or evidence of working
+custom quests. Reference: [Imcodec.POI pinned source](https://github.com/Jooty/Imcodec/tree/58022ba25c36a9be6132c6f044b6dc9ba7220f0f/src/Imcodec.POI).

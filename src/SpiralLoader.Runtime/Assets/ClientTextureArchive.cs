@@ -221,6 +221,19 @@ internal static class ClientTextureArchive
         return new(name,expectedBaseSha,Sha(original),entry!.Compressed,page.Name,page.BigEndian,page.Total,page.Matched,page.Ids,page.Next);
     }
 
+    internal static ClientPoiTarget InspectPoi(Stream source,string expectedBaseSha,string name,int offset)
+    {
+        Need(source.CanRead&&source.CanSeek&&source.Length is >0 and <=ArchiveLimit&&ValidSha(expectedBaseSha)&&Sha(source)==expectedBaseSha,"Base archive identity or size mismatch.");
+        name=name.Replace('\\','/');
+        Need(name.EndsWith(".poi",StringComparison.Ordinal)&&Manifest.PathRules.IsSafeRelativePath(name),"Choose an exact existing POI entry.");
+        var entries=Directory(source);var entry=entries.SingleOrDefault(e=>e.Name==name);
+        Need(entry!=null,"POI entry must already exist with exact archive name.");
+        var (raw,_)=ReadTarget(source,entries,entry!);
+        var page=ClientPoiFile.Parse(raw).Describe(offset);
+        Need(Sha(source)==expectedBaseSha,"Base archive changed during inspection.");
+        return new(name,expectedBaseSha,Sha(raw),entry!.Compressed,page.Zones,page.Goals,page.Markers,page.Next);
+    }
+
     internal static void VerifyLayout(byte[] authored, ClientTextureTarget target)
     {
         Need(authored.Length == target.DecodedBytes && Shape(authored) == target.Layout,
@@ -281,10 +294,13 @@ internal static class ClientTextureArchive
             string name = replacement.Entry.Replace('\\', '/');
             bool wave = allowExtendedResources && name.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);
             bool locale=allowExtendedResources&&name.EndsWith(".lang.patch.json",StringComparison.Ordinal);
+            string? poiTarget=allowExtendedResources?ClientPoiFile.TargetForPatch(name):null;
+            bool poi=poiTarget!=null;
+            if(poi)name=poiTarget!;
             if(locale)name=name[..^".patch.json".Length];
             Need(!locale||ClientLocaleFile.IsLocalePath(name),"Locale patches must target an existing Locale/English/*.lang entry.");
-            Need((name.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) || wave || locale) && seen.Add(name)
-                && Manifest.PathRules.IsSafeRelativePath(name), "Only unique, safe DDS or explicitly enabled PCM WAV and English locale patches can be replaced.");
+            Need((name.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) || wave || locale || poi) && seen.Add(name)
+                && Manifest.PathRules.IsSafeRelativePath(name), "Only unique, safe DDS or explicitly enabled PCM WAV, English locale and POI marker patches can be replaced.");
             Need(ValidSha(replacement.Sha256) && Sha(replacement.Data) == replacement.Sha256, "Replacement hash mismatch.");
             Need(byName.TryGetValue(name, out var entry), "Resource must already exist with the exact same archive name.");
             var (original, native) = ReadTarget(source, entries, entry!);
@@ -298,6 +314,11 @@ internal static class ClientTextureArchive
                     "PCM target channels, sample rate and frame count must match exactly.");
                 payloadOffset = target.DataOffset; payloadLength = target.DataBytes;
                 replacement.Data.AsSpan(author.DataOffset, author.DataBytes).CopyTo(original.AsSpan(payloadOffset, payloadLength));
+            }
+            else if(poi)
+            {
+                original=ClientPoiFile.Parse(original).Apply(replacement.Data);
+                payloadOffset=0;payloadLength=original.Length;
             }
             else if(locale)
             {

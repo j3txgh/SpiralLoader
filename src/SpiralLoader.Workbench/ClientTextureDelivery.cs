@@ -54,7 +54,7 @@ static partial class Workbench
         }
         Print(new { valid = true, profile, revision, target, archivePath = destination,
             receipt.Bytes, receipt.BaseSha256, receipt.OutputSha256, receipt.Changes,
-            scope = allowExtendedResources ? "Local BYOD texture/sound/locale-modified client archive, unchanged bytes and CRC verified; contains user-local base data. Do not redistribute. No installation or in-game claim." :
+            scope = allowExtendedResources ? "Local BYOD texture/sound/locale/marker-modified client archive, unchanged bytes and CRC verified; contains user-local base data. Do not redistribute. No installation or in-game claim." :
                 "Local BYOD texture-replaced client archive, unchanged bytes and CRC verified; contains user-local base data. Do not redistribute. No installation or in-game claim." });
         return 0;
     }
@@ -65,9 +65,9 @@ static partial class Workbench
         Require(entries.Length is > 0 and <= 128 && entries.All(e =>
             (e.entryPath.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) && e.bytes >= 128 ||
              allowExtendedResources && e.entryPath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) && e.bytes >= 44 ||
-             allowExtendedResources && ClientLocaleFile.TargetForPatch(e.entryPath)!=null && e.bytes is >0 and <=1024*1024)
+             allowExtendedResources && (ClientLocaleFile.TargetForPatch(e.entryPath)!=null||ClientPoiFile.TargetForPatch(e.entryPath)!=null) && e.bytes is >0 and <=1024*1024)
             && e.bytes <= 16 * 1024 * 1024) && entries.Sum(e => e.bytes) <= 64L * 1024 * 1024,
-            allowExtendedResources ? "Client materialization admits only bounded DDS, PCM WAV and English locale text patches." :
+            allowExtendedResources ? "Client materialization admits only bounded DDS, PCM WAV, English locale and POI marker patches." :
             "Client materialization admits only bounded DDS replacements; other resource kinds are not materialized.");
         string mods = SafeDir(Path.Combine(stage, "mods"));
         string token = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(target.ToUpperInvariant()))).ToLowerInvariant();
@@ -127,6 +127,16 @@ static partial class Workbench
                 originalSha256=Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),target.BaseSha256,target.SoundSha256});
         }
         finally{if(File.Exists(temp))File.Delete(SafeFile(temp));}
+    }
+
+    static int InspectClientPoi(string archive,string baseSha,string entry,int offset)
+    {
+        Require(Path.IsPathFullyQualified(archive)&&Path.GetExtension(archive).Equals(".wad",StringComparison.OrdinalIgnoreCase),"Choose an absolute local BYOD WAD.");
+        PortableResourceParts(entry);
+        using var stream=File.OpenRead(SafeFile(archive));
+        var target=ClientTextureArchive.InspectPoi(stream,baseSha,PathRules.Normalize(entry),offset);
+        Print(new{target,scope="Verified POI layout and existing marker IDs/zone IDs only; no teleport or game state changes."});
+        return 0;
     }
 
     static int InspectClientSound(string archive,string baseSha,string entry)
