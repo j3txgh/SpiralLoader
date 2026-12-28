@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Offline, data-only local client texture materialization. KIWAD directory layout
+// Offline, data-only local client texture and PCM sound materialization. KIWAD directory layout
 // is described by BSD-3-Clause Imcodec at 58022ba25c36a9be6132c6f044b6dc9ba7220f0f.
 // Never modifies the base archive, loads a game process, or distributes game data.
 using System.Buffers.Binary;
@@ -10,6 +10,7 @@ using System.Text;
 namespace SpiralLoader.Runtime.Assets;
 
 internal record ClientTextureReplacement(string Entry, byte[] Dds, string Sha256);
+internal record ClientResourceReplacement(string Entry, byte[] Data, string Sha256);
 internal record ClientTextureChange(string Entry, long Offset, long Bytes, string OriginalSha256, string PatchedSha256);
 internal record ClientTextureReceipt(string BaseSha256, string OutputSha256, long Bytes, IReadOnlyList<ClientTextureChange> Changes);
 internal sealed record ClientTextureLayout(uint Width, uint Height, uint Mips, uint Pitch, uint Flags, uint FourCc, uint Bits,
@@ -143,7 +144,7 @@ internal static class ClientTextureArchive
 
     static byte[] Inflate(byte[] stored, int size)
     {
-        Need(size is >= DdsHeaderSize and <= TextureLimit, "Decoded texture exceeds bounds.");
+        Need(size is >= 44 and <= TextureLimit, "Decoded resource exceeds bounds.");
         using var input = new MemoryStream(stored, writable: false);
         using var z = new ZLibStream(input, CompressionMode.Decompress);
         byte[] decoded = new byte[size]; z.ReadExactly(decoded);
@@ -157,12 +158,12 @@ internal static class ClientTextureArchive
         return output.ToArray();
     }
 
-    // Verify only the selected original texture's directory entry and CRC. No slots
+    // Verify only the selected original resource's directory entry and CRC. No slots
     // are extracted to disk or returned to callers. The target name is exact.
     static (byte[] Original, bool NativeCrc) ReadTarget(Stream source, List<DirectoryEntry> entries, DirectoryEntry entry)
     {
-        Need(entry.Size is >= DdsHeaderSize and <= TextureLimit && entry.Stored is > 0 and <= TextureLimit + 65536,
-            "Target must be a bounded texture entry.");
+        Need(entry.Size is >= 44 and <= TextureLimit && entry.Stored is > 0 and <= TextureLimit + 65536,
+            "Target must be a bounded resource entry.");
         Need(entry.Compressed || entry.Size == entry.Stored, "Uncompressed entry size mismatch.");
         Need(!entries.Any(other => !ReferenceEquals(other, entry) && other.Stored > 0 &&
             other.Offset < entry.Offset + entry.Stored && entry.Offset < other.Offset + other.Stored),
@@ -170,7 +171,7 @@ internal static class ClientTextureArchive
         byte[] stored = ReadAt(source, entry.Offset, entry.Stored);
         // Standard CRC32 (synthetic archives) and raw register CRC32 (client).
         bool standard = Crc(stored) == entry.Crc, native = Crc(stored, native: true) == entry.Crc;
-        Need(standard != native, "Stored texture CRC mode is invalid or ambiguous.");
+        Need(standard != native, "Stored resource CRC mode is invalid or ambiguous.");
         return (entry.Compressed ? Inflate(stored, entry.Size) : stored, native);
     }
 
@@ -190,6 +191,22 @@ internal static class ClientTextureArchive
         return new(name, expectedBaseSha, Sha(original), original.Length, entry!.Compressed, layout);
     }
 
+    internal static ClientSoundTarget InspectSound(Stream source, string expectedBaseSha, string name)
+    {
+        Need(source.CanRead && source.CanSeek && source.Length is > 0 and <= ArchiveLimit &&
+            ValidSha(expectedBaseSha) && Sha(source) == expectedBaseSha, "Base archive identity or size mismatch.");
+        name = name.Replace('\\', '/');
+        Need(name.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) && Manifest.PathRules.IsSafeRelativePath(name),
+            "Choose an exact existing WAV entry.");
+        var entries = Directory(source);
+        var entry = entries.SingleOrDefault(e => e.Name == name);
+        Need(entry != null, "Sound must already exist with the exact same archive name.");
+        var (original, _) = ReadTarget(source, entries, entry!);
+        var layout = ClientPcmWave.Parse(original);
+        Need(Sha(source) == expectedBaseSha, "Base archive changed during inspection.");
+        return new(name, expectedBaseSha, Sha(original), entry!.Compressed, layout);
+    }
+
     internal static void VerifyLayout(byte[] authored, ClientTextureTarget target)
     {
         Need(authored.Length == target.DecodedBytes && Shape(authored) == target.Layout,
@@ -198,18 +215,22 @@ internal static class ClientTextureArchive
 
     // Streams must refer to distinct files: source is opened read-only by the
     // caller, output is a newly created empty local artifact. Validation
-    // precedes writing. Uncompressed textures keep their existing offsets;
+    // precedes writing. Uncompressed resources keep their existing offsets;
     // compressed replacements append a zlib member and update only that entry's
     // metadata, retaining the original member and every other byte locally.
     internal static ClientTextureReceipt Build(Stream source, Stream output, string expectedBaseSha,
         IReadOnlyList<ClientTextureReplacement> replacements, long maxOutputBytes = ArchiveLimit)
+        => BuildResources(source, output, expectedBaseSha, replacements.Select(x => new ClientResourceReplacement(x.Entry, x.Dds, x.Sha256)).ToArray(), false, maxOutputBytes);
+
+    internal static ClientTextureReceipt BuildResources(Stream source, Stream output, string expectedBaseSha,
+        IReadOnlyList<ClientResourceReplacement> replacements, bool allowPcmWave, long maxOutputBytes = ArchiveLimit)
     {
         Need(!ReferenceEquals(source, output) && source.CanRead && source.CanSeek && output.CanRead
             && output.CanWrite && output.CanSeek && output.Length == 0, "Expected distinct source and new output streams.");
         Need(source.Length is > 0 and <= ArchiveLimit && ValidSha(expectedBaseSha) && Sha(source) == expectedBaseSha,
             "Base archive identity or size mismatch.");
-        Need(replacements.Count is > 0 and <= 128 && replacements.Sum(r => (long)r.Dds.Length) <= TotalTextureLimit,
-            "Texture replacement count or size exceeds bounds.");
+        Need(replacements.Count is > 0 and <= 128 && replacements.Sum(r => (long)r.Data.Length) <= TotalTextureLimit,
+            "Resource replacement count or size exceeds bounds.");
         var entries = Directory(source);
         var byName = entries.ToDictionary(e => e.Name, StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -218,17 +239,29 @@ internal static class ClientTextureArchive
         foreach (var replacement in replacements)
         {
             string name = replacement.Entry.Replace('\\', '/');
-            Need(name.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) && seen.Add(name)
-                && Manifest.PathRules.IsSafeRelativePath(name), "Only unique, safe DDS entries can be replaced.");
-            Need(ValidSha(replacement.Sha256) && Sha(replacement.Dds) == replacement.Sha256, "Replacement hash mismatch.");
-            var shape = Shape(replacement.Dds);
-            Need(byName.TryGetValue(name, out var entry), "Texture must already exist with the exact same archive name.");
-            Need(entry!.Size == replacement.Dds.Length, "Target must have identical decoded size.");
-            var (original, native) = ReadTarget(source, entries, entry);
-            Need(Shape(original) == shape, "Base texture layout mismatch.");
+            bool wave = allowPcmWave && name.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);
+            Need((name.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) || wave) && seen.Add(name)
+                && Manifest.PathRules.IsSafeRelativePath(name), "Only unique, safe DDS or explicitly enabled PCM WAV entries can be replaced.");
+            Need(ValidSha(replacement.Sha256) && Sha(replacement.Data) == replacement.Sha256, "Replacement hash mismatch.");
+            Need(byName.TryGetValue(name, out var entry), "Resource must already exist with the exact same archive name.");
+            var (original, native) = ReadTarget(source, entries, entry!);
             string prior = Sha(original);
-            replacement.Dds.AsSpan(DdsHeaderSize).CopyTo(original.AsSpan(DdsHeaderSize));
-            if (entry.Compressed)
+            int payloadOffset, payloadLength;
+            if (wave)
+            {
+                var target = ClientPcmWave.Parse(original); var author = ClientPcmWave.Parse(replacement.Data);
+                Need(target.Channels == author.Channels && target.SampleRate == author.SampleRate && target.Frames == author.Frames,
+                    "PCM target channels, sample rate and frame count must match exactly.");
+                payloadOffset = target.DataOffset; payloadLength = target.DataBytes;
+                replacement.Data.AsSpan(author.DataOffset, author.DataBytes).CopyTo(original.AsSpan(payloadOffset, payloadLength));
+            }
+            else
+            {
+                Need(original.Length == replacement.Data.Length && Shape(original) == Shape(replacement.Data), "Base texture layout mismatch.");
+                payloadOffset = DdsHeaderSize; payloadLength = original.Length - DdsHeaderSize;
+                replacement.Data.AsSpan(payloadOffset, payloadLength).CopyTo(original.AsSpan(payloadOffset, payloadLength));
+            }
+            if (entry!.Compressed)
             {
                 byte[] packed = Deflate(original);
                 Need(Inflate(packed, original.Length).AsSpan().SequenceEqual(original), "Compressed replacement readback failed.");
@@ -248,7 +281,7 @@ internal static class ClientTextureArchive
             {
                 byte[] crc = new byte[4]; BinaryPrimitives.WriteUInt32LittleEndian(crc, Crc(original, native));
                 patches.Add(new(entry.Position + 13, crc));
-                patches.Add(new(entry.Offset + DdsHeaderSize, original[DdsHeaderSize..]));
+                patches.Add(new(entry.Offset + payloadOffset, original.AsSpan(payloadOffset, payloadLength).ToArray()));
                 changes.Add(new(name, entry.Offset, original.Length, prior, Sha(original)));
             }
         }

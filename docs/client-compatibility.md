@@ -159,3 +159,29 @@ DDS is added to the authored pack. The original archive is opened read-only.
 You must still review and stage the pack, record the local WAD reference, and run
 `build-client-textures` to create the separate complete local client archive.
 No game installation or in-game rendering is implied.
+
+### Original PCM sound-effect resource packs
+
+A local data-only pack can also replace an **existing PCM16 RIFF/WAVE sound
+effect** alongside texture replacements. This is an archive delivery feature, not
+a sound downloader, soundtrack generator, or installed-client hook. Supply your
+own original local WAV and the exact local BYOD WAD identity.
+
+```powershell
+dotnet SpiralLoader.Workbench.dll <workspace> inspect-client-sound <absolute-local-base.wad> <base-sha256> <existing-effect.wav>
+dotnet SpiralLoader.Workbench.dll <workspace> add-original-resource <pack> <absolute-original-effect.wav> <existing-effect.wav>
+dotnet SpiralLoader.Workbench.dll <workspace> build-client-resources <profile> <target.wad> <absolute-local-base.wad> <base-sha256> <revision>
+```
+
+The last command accepts a conflict-free staged DDS/WAV pack after the same
+reviewed WAD-directory reference step. The sound parser admits little-endian
+16-bit integer PCM, one or two channels, 8–96 kHz, and up to 30 seconds. The
+original and replacement must have identical sample rate, channel count and
+frame count. No automatic resampling, padding or transcoding is performed.
+Only the new sample data is copied; the base RIFF header and ancillary chunks
+remain intact. Compression and CRC handling use the same verified local archive
+writer, rejecting mismatched checksums, unsafe entries and unsupported formats.
+The output contains local base game data; do not redistribute it. Existing
+`build-client-textures` stays DDS-only. Synthetic PCM fixture delivery is tested;
+this release does **not** establish that a specific installed game's WAV is
+loaded or heard. No audio was played during the tests.
