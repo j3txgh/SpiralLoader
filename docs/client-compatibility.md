@@ -448,3 +448,18 @@ including the maximum unsigned 64-bit ID. All non-marker sections were
 empty, and the upstream writer reproduced the complete payload exactly
 (SHA-256 `f535979f5dca862a7ef4804ea3b757c067268152eef654ed24602bae97f52eea`).
 No existing game data was opened.
+
+### Desktop complete-client-pack workflow
+
+In the existing desktop workbench, open **WAD → Complete local client pack**.
+Stage the profile, **Load staged archive targets**, then select a target and
+choose its explicit local WAD in the complete-pack base field. **Review selected
+client base** records or verifies the directory reference and hashes the
+whole selected archive. Repeat for every staged target. **Check complete
+client pack** performs the no-copy preflight and shows storage, output hashes
+and the projected receipt SHA. **Build reviewed client pack** requires that
+projection and binds publication to it. **Verify completed client pack**
+checks the actual receipt and output files; the receipt hash can also be
+pasted after returning to an existing stage. Profile, source selection and
+stage changes invalidate stale build review. The pack is still local staged
+output only, not an installer or native game session.

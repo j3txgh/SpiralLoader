@@ -26,7 +26,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if(args.Contains("--headless-check")||args.Contains("--headless-workflow")) {
+        if(args.Contains("--headless-check")||args.Contains("--headless-workflow")||args.Contains("--headless-client-delivery")) {
             AppBuilder.Configure<WorkbenchApp>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing=false }).SetupWithoutStarting();
             var window=new MainWindow { Width=args.Contains("--wide")?1050:760, Height=args.Contains("--wide")?730:540 };
             window.Show(); window.Measure(new Size(window.Width,window.Height)); window.Arrange(new Rect(0,0,window.Width,window.Height));
@@ -44,6 +44,16 @@ internal static class Program
                     Thread.Sleep(10);
                 }
                 if(!demo.IsCompleted) throw new IOException("Headless workflow timed out.");
+                demo.GetAwaiter().GetResult();
+            }
+            int delivery=Array.IndexOf(args,"--headless-client-delivery");
+            if(delivery>=0)
+            {
+                if(delivery+4>=args.Length)throw new ArgumentException("Headless delivery requires original workspace, mod package and two local WAD paths.");
+                var demo=window.RunHeadlessClientDelivery(args[delivery+1],args[delivery+2],args[delivery+3],args[delivery+4]);
+                var until=DateTime.UtcNow.AddMinutes(3);
+                while(!demo.IsCompleted&&DateTime.UtcNow<until){Dispatcher.UIThread.RunJobs();Thread.Sleep(10);}
+                if(!demo.IsCompleted)throw new IOException("Headless client delivery timed out.");
                 demo.GetAwaiter().GetResult();
             }
             int task=Array.IndexOf(args,"--task");
@@ -112,6 +122,13 @@ public sealed class MainWindow:Window
     (string target,string entry)[] knownEntries=[];
     string? wadTargetWorkspace,wadTargetProfile,wadTargetRevision;
     int? wadNext; string? previousWad,previousSearch;
+    readonly TextBlock clientBindingSummary=new(){Text="Load staged archive targets first.",TextWrapping=TextWrapping.Wrap,FontSize=12};
+    readonly TextBox clientBasePath=new(){Watermark="Explicit local base WAD"};
+    readonly TextBox clientReceipt=new(){Watermark="Completed pack receipt SHA-256"};
+    bool showingClientBase;
+    readonly Dictionary<string,(string Path,string Sha)> clientBases=new(StringComparer.Ordinal);
+    string? projectedClientReceipt;
+    Button? checkClientButton,buildClientButton,verifyClientButton;
     readonly ComboBox profiles=new(){MinWidth=130,HorizontalAlignment=HorizontalAlignment.Stretch};
     readonly ListBox mods=new(){MinHeight=0,Background=new SolidColorBrush(Color.Parse("#1C192A"))};
     readonly TextBlock status=new(){Text="Choose or initialize a local workspace. Nothing starts automatically.",TextWrapping=TextWrapping.Wrap};
@@ -271,6 +288,20 @@ public sealed class MainWindow:Window
         })));
         archivePanel.Children.Add(Button("Record archive directory",()=>WadReferenceAction(false)));
         archivePanel.Children.Add(Button("Verify archive directory",()=>WadReferenceAction(true)));
+        var deliveryFields=new StackPanel{Spacing=7};
+        deliveryFields.Children.Add(new TextBlock{Text="Select a staged target above, then choose and review its local base here. Check and build the complete pack in local staging. No installed files are modified.",TextWrapping=TextWrapping.Wrap,FontSize=12});
+        AutomationProperties.SetName(clientBasePath,"Explicit local base archive");
+        deliveryFields.Children.Add(clientBasePath);
+        deliveryFields.Children.Add(Button("Browse client base",BrowseClientBase));
+        deliveryFields.Children.Add(Button("Review selected client base",ReviewClientBase));
+        deliveryFields.Children.Add(clientBindingSummary);
+        checkClientButton=Button("Check complete client pack",()=>ClientPackAction("check"));deliveryFields.Children.Add(checkClientButton);
+        buildClientButton=Button("Build reviewed client pack",()=>ClientPackAction("build"));deliveryFields.Children.Add(buildClientButton);
+        deliveryFields.Children.Add(clientReceipt);
+        AutomationProperties.SetName(clientReceipt,"Completed client pack receipt hash");
+        verifyClientButton=Button("Verify completed client pack",()=>ClientPackAction("verify"));deliveryFields.Children.Add(verifyClientButton);
+        archivePanel.Children.Insert(archivePanel.Children.IndexOf(stagedWadTargets)+1,new Expander{Header="Complete local client pack",IsExpanded=false,Content=deliveryFields});
+
         taskPages.ItemsSource=new[]{Page("Stage",stagePanel),Page("Packs",packPanel),Page("Files",filesPanel),Page("WAD",archivePanel)};
         taskPages.SelectedIndex=0;AutomationProperties.SetName(taskPages,"Workbench tasks");
         work.Children.Add(Card(taskPages));
@@ -302,7 +333,10 @@ public sealed class MainWindow:Window
         Content=root;Closed+=(_,_)=>ClearTexturePreview();
         workspace.TextChanged+=(_,_)=>{ClearTexturePreview();latestResult=null;ClearOriginalEdit();ClearWadTargets();authoredPacks.ItemsSource=Array.Empty<string>();authoredPacks.SelectedItem=null;resourceId.Text="";profiles.ItemsSource=Array.Empty<string>();profiles.SelectedItem=null;mods.ItemsSource=Array.Empty<PackageRow>();};
         resourceId.TextChanged+=(_,_)=>{activeAuthorPack.Text=string.IsNullOrWhiteSpace(resourceId.Text)?"No pack selected":"Pack: "+resourceId.Text;if(editPack!=resourceId.Text)ClearOriginalEdit();};
-        stagedWadTargets.SelectionChanged+=(_,_)=>RefreshStagedEntries();
+        stagedWadTargets.SelectionChanged+=(_,_)=>{RefreshStagedEntries();ShowSelectedClientBase();};
+        clientBasePath.PropertyChanged+=(_,e)=>{if(e.Property==TextBox.TextProperty&&!showingClientBase)InvalidateEditedClientBase();};
+        clientReceipt.PropertyChanged+=(_,e)=>{if(e.Property==TextBox.TextProperty)RefreshClientDeliveryState();};
+        RefreshClientDeliveryState();
         stagedEntryFilter.TextChanged+=(_,_)=>RefreshStagedEntries();
         authoredPacks.SelectionChanged+=(_,_)=>{if(authoredPacks.SelectedItem is string id)resourceId.Text=id;};
         profiles.SelectionChanged+=(_,_)=>ClearWadTargets();
@@ -316,12 +350,12 @@ public sealed class MainWindow:Window
         button.Click+=async (_,_)=>await execute();actions.Add(button);return button;
     }
     async Task Action(string label,Func<Task> execute) {
-        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;conversionMipmaps.IsEnabled=false;authoredPacks.IsEnabled=false;metadataName.IsEnabled=false;metadataVersion.IsEnabled=false;metadataDescription.IsEnabled=false;portableZip.IsEnabled=false;backupVersions.IsEnabled=false;stagedEntries.IsEnabled=false;stagedEntryFilter.IsEnabled=false;
+        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;conversionMipmaps.IsEnabled=false;authoredPacks.IsEnabled=false;metadataName.IsEnabled=false;metadataVersion.IsEnabled=false;metadataDescription.IsEnabled=false;portableZip.IsEnabled=false;backupVersions.IsEnabled=false;stagedEntries.IsEnabled=false;stagedEntryFilter.IsEnabled=false;clientReceipt.IsEnabled=false;clientBasePath.IsEnabled=false;
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(WorkbenchCommandException e) when(e.Result is JsonElement result) {status.Text=label+" failed. "+e.Message;PresentResult(result);}
         catch(Exception e){ClearTexturePreview();latestResult=null;status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
-        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;conversionMipmaps.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;portableZip.IsEnabled=true;backupVersions.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;}
+        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;conversionMipmaps.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;portableZip.IsEnabled=true;backupVersions.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;clientReceipt.IsEnabled=true;clientBasePath.IsEnabled=true;RefreshClientDeliveryState();}
     }
     void PresentResult(JsonElement result) {
         ClearTexturePreview();latestResult=result.Clone();details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
@@ -499,6 +533,7 @@ public sealed class MainWindow:Window
         knownEntries=[];stagedEntries.ItemsSource=Array.Empty<string>();stagedEntries.SelectedItem=null;stagedEntryCount.Text="Load staged archive targets first.";
         stagedWadTargets.ItemsSource=Array.Empty<string>();stagedWadTargets.SelectedItem=null;
         wadTargetWorkspace=wadTargetProfile=wadTargetRevision=null;
+        clientBases.Clear();projectedClientReceipt=null;clientReceipt.Text="";ShowSelectedClientBase();
     }
     async Task LoadWadTargets()=>await Action("Load staged archive targets",async()=>{
         ClearWadTargets();
@@ -511,7 +546,7 @@ public sealed class MainWindow:Window
         if(targets.Length==0)throw new InvalidOperationException("No staged WAD resources. Create and stage an original resource pack.");
         stagedWadTargets.ItemsSource=targets;
         if(targets.Length==1)stagedWadTargets.SelectedItem=targets[0];
-        wadTargetWorkspace=workspace.Text;wadTargetProfile=profile;wadTargetRevision=result.GetProperty("revision").GetString();RefreshStagedEntries();
+        wadTargetWorkspace=workspace.Text;wadTargetProfile=profile;wadTargetRevision=result.GetProperty("revision").GetString();RefreshStagedEntries();RefreshClientDeliveryState();
     });
     async Task WadReferenceAction(bool verify)=>await Action(verify?"Verify archive directory":"Record archive directory",async()=>{
         if(CurrentProfile is not string profile||stagedWadTargets.SelectedItem is not string target||
@@ -519,6 +554,106 @@ public sealed class MainWindow:Window
             throw new InvalidOperationException("Load staged archive targets and select one first.");
         var result=await Client.Run(verify?"verify-wad-reference":"record-wad-reference",profile,target,wadFile.Text??"",wadTargetRevision);
         PresentResult(result);
+    });
+    async Task BrowseClientBase()
+    {
+        var chosen=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Choose local base for selected WAD",AllowMultiple=false,FileTypeFilter=[new FilePickerFileType("WAD archive"){Patterns=["*.wad"]}]});
+        if(chosen.Count==1&&chosen[0].TryGetLocalPath() is string path)clientBasePath.Text=path;
+    }
+    void ShowSelectedClientBase()
+    {
+        showingClientBase=true;
+        try{clientBasePath.Text=stagedWadTargets.SelectedItem is string target&&clientBases.TryGetValue(target,out var binding)?binding.Path:"";}
+        finally{showingClientBase=false;}
+        RefreshClientDeliveryState();
+    }
+    void InvalidateEditedClientBase()
+    {
+        if(stagedWadTargets.SelectedItem is string target&&clientBases.TryGetValue(target,out var binding)&&binding.Path!=clientBasePath.Text)
+        {
+            clientBases.Remove(target);projectedClientReceipt=null;
+        }
+        RefreshClientDeliveryState();
+    }
+    string[] CurrentClientTargets()=>knownEntries.Select(e=>e.target).Distinct(StringComparer.Ordinal).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+    static bool ShaText(string? text)=>text!=null&&text.Length==64&&text.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    void RefreshClientDeliveryState()
+    {
+        var targets=CurrentClientTargets();
+        bool loaded=wadTargetRevision!=null&&wadTargetWorkspace==workspace.Text&&wadTargetProfile==CurrentProfile&&targets.Length>0;
+        bool ready=loaded&&targets.Length<=16&&targets.All(t=>clientBases.ContainsKey(t));
+        clientBindingSummary.Text=!loaded?"Load staged archive targets first.":
+            $"{clientBases.Count}/{targets.Length} local bases reviewed."+(projectedClientReceipt!=null?" Projected receipt ready; build is enabled.":" Check the complete pack before building.");
+        if(checkClientButton!=null)checkClientButton.IsEnabled=!busy&&ready;
+        if(buildClientButton!=null)buildClientButton.IsEnabled=!busy&&ready&&projectedClientReceipt!=null;
+        if(verifyClientButton!=null)verifyClientButton.IsEnabled=!busy&&loaded&&ShaText(clientReceipt.Text?.Trim());
+    }
+    async Task<(string Profile,string Revision)> CurrentClientStage()
+    {
+        if(CurrentProfile is not string profile||wadTargetWorkspace!=workspace.Text||wadTargetProfile!=profile||wadTargetRevision==null)
+            throw new InvalidOperationException("Load staged archive targets for this profile.");
+        var revision=wadTargetRevision;
+        var stage=await Client.Run("stage-status",profile);
+        if(stage.GetProperty("revision").GetString()!=revision){ClearWadTargets();throw new InvalidOperationException("Stage changed; reload and review client bases.");}
+        return(profile,revision);
+    }
+    static async Task<string> HashLocalWad(string path)
+    {
+        if(!Path.IsPathFullyQualified(path)||!Path.GetExtension(path).Equals(".wad",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Choose an explicit local WAD file.");
+        for(DirectoryInfo? parent=new(Path.GetDirectoryName(path)!);parent!=null;parent=parent.Parent)
+            if(!parent.Exists||(parent.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("Missing or linked WAD directory.");
+        if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Missing or linked WAD file.");
+        await using var stream=File.OpenRead(path);
+        if(stream.Length<=0||stream.Length>512L*1024*1024)throw new IOException("Local WAD exceeds the bounded staging size.");
+        return Convert.ToHexString(await SHA256.HashDataAsync(stream)).ToLowerInvariant();
+    }
+    Task ReviewClientBase()=>Action("Review selected client base",async()=>{
+        var (profile,revision)=await CurrentClientStage();
+        string target=stagedWadTargets.SelectedItem as string??throw new InvalidOperationException("Select a staged WAD target.");
+        string path=clientBasePath.Text??"";
+        if(!Path.GetFileName(path).Equals(Path.GetFileName(target),StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Local archive filename must match the staged target.");
+        projectedClientReceipt=null;clientBases.Remove(target);
+        string sha=await HashLocalWad(path);
+        string token=Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(target.ToUpperInvariant()))).ToLowerInvariant();
+        string reference=Path.Combine(Path.GetFullPath(workspace.Text??""),"staged",profile,revision,"wad-reference-"+token+".json");
+        bool exists=File.Exists(reference)||Directory.Exists(reference);
+        var result=await Client.Run(exists?"verify-wad-reference":"record-wad-reference",profile,target,path,revision);
+        if(await HashLocalWad(path)!=sha)throw new IOException("Local WAD changed during review.");
+        clientBases[target]=(path,sha);
+        PresentResult(JsonSerializer.SerializeToElement(new{reviewedClientBase=true,target,localPath=path,baseSha256=sha,revision,
+            scope="Reviewed local source identity and directory reference; complete pack validation is still required."}));
+    });
+    Task ClientPackAction(string mode)=>Action(mode switch{"check"=>"Check client pack","build"=>"Build reviewed client pack",_=>"Verify completed client pack"},async()=>{
+        var (profile,revision)=await CurrentClientStage();
+        if(mode=="verify")
+        {
+            string receipt=clientReceipt.Text?.Trim()??"";
+            if(!ShaText(receipt))throw new InvalidOperationException("Enter a completed pack receipt SHA-256.");
+            PresentResult(await Client.Run("verify-client-pack",profile,revision,receipt));return;
+        }
+        InvalidateEditedClientBase();
+        string[] targets=CurrentClientTargets();
+        if(targets.Length==0||targets.Length>16||targets.Any(t=>!clientBases.ContainsKey(t)))
+            throw new InvalidOperationException("Review an explicit local base for every staged archive.");
+        string[] args=[mode=="check"?"check-client-pack":"build-client-pack",profile,revision,..targets.SelectMany(t=>new[]{t,clientBases[t].Path,clientBases[t].Sha})];
+        if(mode=="check")
+        {
+            projectedClientReceipt=null;
+            var result=await Client.Run(args);
+            string? sha=result.GetProperty("receiptSha256").GetString();
+            if(!ShaText(sha)||!result.GetProperty("projected").GetBoolean())throw new IOException("Unexpected preflight receipt.");
+            projectedClientReceipt=sha;PresentResult(result);
+        }
+        else
+        {
+            string expected=projectedClientReceipt??throw new InvalidOperationException("Check the complete pack first.");
+            projectedClientReceipt=null;
+            var result=await Client.Run([..args,"--expected-receipt",expected]);
+            if(result.GetProperty("receiptSha256").GetString()!=expected)throw new IOException("Completed receipt differs from reviewed projection.");
+            clientReceipt.Text=expected;PresentResult(result);
+        }
     });
     async Task OriginalWadAction(bool verify)=>await Action(verify?"Verify original test WAD":"Build original test WAD",async()=>{
         if(CurrentProfile is not string profile||stagedWadTargets.SelectedItem is not string target||
@@ -725,6 +860,50 @@ public sealed class MainWindow:Window
                 if(!firstRow.SequenceEqual(new byte[]{0,0,255,255,255,0,0,255,85,0,170,255,170,0,85,255}))throw new IOException("Decoded BC1 fixture colors differ.");}
         }
         Console.WriteLine("Workbench desktop buttons, actual bundled CLI, stage plan, disable and rollback passed headlessly.");
+    }
+
+    internal async Task RunHeadlessClientDelivery(string path,string package,string firstWad,string secondWad)
+    {
+        workspace.Text=path;await ClickHeadless("Initialize");
+        profileName.Text="client-demo";await ClickHeadless("Create profile");
+        await AddFolderPath("client-demo",package);mods.SelectedIndex=0;await ClickHeadless("Enable");
+        await ClickHeadless("Stage copy");await ClickHeadless("Load staged archive targets");
+        if(checkClientButton?.IsEnabled==true||buildClientButton?.IsEnabled==true)throw new IOException("Unreviewed client pack actions enabled.");
+        foreach(string file in new[]{firstWad,secondWad})
+        {
+            stagedWadTargets.SelectedItem=CurrentClientTargets().Single(t=>Path.GetFileName(t)==Path.GetFileName(file));
+            clientBasePath.Text=file;
+            await ClickHeadless("Review selected client base");
+            if(!resultHeadline.Text!.Contains("base reviewed"))throw new IOException("Local base review presentation failed.");
+        }
+        if(checkClientButton?.IsEnabled!=true||buildClientButton?.IsEnabled==true)throw new IOException("Preflight prerequisite not enforced.");
+        await ClickHeadless("Check complete client pack");
+        if(buildClientButton?.IsEnabled!=true||projectedClientReceipt==null||!resultHeadline.Text!.Contains("preflight passed"))
+            throw new IOException("Projected receipt review failed.");
+        string projection=projectedClientReceipt;
+        string stageDir=Path.Combine(path,"staged","client-demo",wadTargetRevision!);
+        if(Directory.GetFileSystemEntries(stageDir,"client-resource-pack*").Length!=0)throw new IOException("Read-only preflight created output files.");
+        // Moving to a different source path invalidates permission to build.
+        clientBasePath.Text=firstWad;
+        if(buildClientButton?.IsEnabled==true||checkClientButton?.IsEnabled==true||projectedClientReceipt!=null)throw new IOException("Changed local input retained old review.");
+        clientBasePath.Text=secondWad;
+        await ClickHeadless("Review selected client base");
+        await ClickHeadless("Check complete client pack");
+        if(projectedClientReceipt!=projection)throw new IOException("Repeated unchanged preflight differs.");
+        await ClickHeadless("Build reviewed client pack");
+        using(var built=JsonDocument.Parse(details.Text??""))
+        {
+            if(built.RootElement.GetProperty("receiptSha256").GetString()!=projection||
+                built.RootElement.GetProperty("archives").GetArrayLength()!=2||clientReceipt.Text!=projection)
+                throw new IOException("Pack build did not match preflight.");
+        }
+        if(buildClientButton?.IsEnabled==true||verifyClientButton?.IsEnabled!=true)throw new IOException("Built pack state incorrect.");
+        await ClickHeadless("Verify completed client pack");
+        if(!resultHeadline.Text!.Contains("Completed client pack verified"))throw new IOException("Completed pack verification presentation failed.");
+        await ClickHeadless("Stage copy");
+        if(checkClientButton?.IsEnabled==true||buildClientButton?.IsEnabled==true||verifyClientButton?.IsEnabled==true)
+            throw new IOException("Stage change did not invalidate reviewed pack actions.");
+        Console.WriteLine("Workbench desktop client pack review, preflight, bound build and verification passed headlessly.");
     }
 
     Task AddFolderPath(string profile,string path)=>Action("Add package",async()=>{

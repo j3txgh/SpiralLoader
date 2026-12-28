@@ -32,6 +32,25 @@ internal sealed record ResultPresentation(string Headline,string[] Rows)
             var rows=errors.Select(e=>e.ToString()).Concat(enabled.Select(e=>$"Enabled: {Text(e,"Id")} | {Text(e,"Version")}")).ToArray();
             return new(Text(result,"valid")=="True"?$"Plan valid: {enabled.Length} enabled packages.":$"Plan blocked: {errors.Length} validation issues.",rows);
         }
+        if(Has(result,"reviewedClientBase"))return new("Selected local client base reviewed.",[
+            "Target: "+Text(result,"target"),Text(result,"localPath"),"Base SHA-256: "+Text(result,"baseSha256"),
+            "Complete pack preflight is still required."]);
+        if(Has(result,"projected")||Has(result,"packPath"))
+        {
+            var archives=Array(result,"archives");
+            bool projected=Text(result,"projected")=="True";
+            var rows=new List<string>{"Revision: "+Text(result,"revision"),"Receipt SHA-256: "+Text(result,"receiptSha256")};
+            if(projected)rows.Add("Projected storage: "+MiB(Long(result,"projectedBytes"))+" of "+MiB(Long(result,"stageAvailableBytes"))+" available.");
+            else rows.Add(Text(result,"packPath"));
+            foreach(var archive in archives)
+            {
+                var receipt=archive.GetProperty("Receipt");
+                rows.Add($"{Text(archive,"Target")} | {MiB(Long(receipt,"Bytes"))} | {Array(receipt,"Changes").Length} changed entries");
+                rows.Add("Output SHA-256: "+Text(receipt,"OutputSha256"));
+            }
+            rows.Add(projected?"No archive copies written. Review the receipt before building.":"Local BYOD output only; no installation or game launch.");
+            return new(projected?$"Client pack preflight passed for {archives.Length} archives.":archives.Length>0?$"Built and verified {archives.Length} local client archives.":"Completed client pack verified.",rows.ToArray());
+        }
         if(Has(result,"referencePath")){
             var prior=result.GetProperty("reference");
             bool recorded=Has(result,"recorded");string headline=recorded?"Archive directory reference recorded.":Text(result,"valid")=="True"?"Archive directory matches recorded reference.":"Archive directory differs from recorded reference.";
