@@ -149,12 +149,13 @@ static partial class Workbench
         foreach(var id in mods.Keys)Visit(id);
         return errors.Distinct().ToArray();
     }
+    static Package RefreshPackage(Package old) { var candidate=Inspect(old.Folder); Require(candidate.Id==old.Id,"Package id changed; remove/add a new package."); return candidate; }
     static void Print(object obj)=>Console.WriteLine(JsonSerializer.Serialize(obj,Json));
     public static int Main(string[] args)
     {
         try
         {
-            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|enable|disable|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets <profile>");
+            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|create-resource <id> <archive>|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets <profile>");
             string root=Path.GetFullPath(args[0]), cmd=args[1];
             if(cmd=="init")
             {
@@ -167,6 +168,7 @@ static partial class Workbench
             string lockfile=Path.Combine(root,".lock");if(File.Exists(lockfile))SafeFile(lockfile);
             using var guard=new FileStream(lockfile,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
             if(cmd=="list"){Require(args.Length==2,"list takes no arguments");Print(Directory.GetFiles(root,"*.json").Select(Path.GetFileNameWithoutExtension).Order().ToArray());return 0;}
+            if(cmd=="create-resource"){Require(args.Length==4,"create-resource requires pack id and archive target.");return CreateResourcePack(root,args[2],args[3]);}
             if(cmd=="discover")
             {
                 Require(args.Length==3,"discover requires a mods directory");
@@ -208,6 +210,7 @@ static partial class Workbench
                 next=cmd switch{
                     "enable"=>state.Current.Select(p=>p.Id==args[3]?p with{Enabled=true}:p).ToArray(),
                     "disable"=>state.Current.Select(p=>p.Id==args[3]?p with{Enabled=false}:p).ToArray(),
+                    "refresh"=>state.Current.Select(p=>p.Id==args[3]?RefreshPackage(p):p).ToArray(),
                     "remove"=>state.Current.Where(p=>p.Id!=args[3]).ToArray(),
                     _=>throw new InvalidOperationException("Unknown command.")};
             }

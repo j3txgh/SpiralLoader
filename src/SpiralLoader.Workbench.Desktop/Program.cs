@@ -73,6 +73,8 @@ public sealed class MainWindow:Window
 {
     readonly TextBox workspace=new(){Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"SpiralLoader Workbench"),Watermark="Workbench folder",MinWidth=220};
     readonly TextBox profileName=new(){Watermark="New profile id",MinWidth=110};
+    readonly TextBox resourceId=new(){Watermark="Resource pack id"};
+    readonly TextBox archiveTarget=new(){Watermark="Relative .wad target"};
     readonly ComboBox profiles=new(){MinWidth=130,HorizontalAlignment=HorizontalAlignment.Stretch};
     readonly ListBox mods=new(){MinHeight=48,Background=new SolidColorBrush(Color.Parse("#1C192A"))};
     readonly TextBlock status=new(){Text="Choose or initialize a local workspace. Nothing starts automatically.",TextWrapping=TextWrapping.Wrap};
@@ -87,7 +89,7 @@ public sealed class MainWindow:Window
     {
         Title="SpiralLoader | Mod Workbench"; Width=1050;Height=730;MinWidth=740;MinHeight=520;
         Background=new SolidColorBrush(Color.Parse("#181525"));
-        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result");
+        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(archiveTarget,"Archive target");
         var root=new Grid{Margin=new Thickness(22),RowDefinitions=new RowDefinitions("Auto,Auto,*,Auto")};
         var header=new StackPanel{Spacing=4};
         header.Children.Add(new TextBlock{Text="SPIRALLOADER",FontSize=13,FontWeight=FontWeight.SemiBold,Foreground=new SolidColorBrush(Color.Parse("#C5A76A"))});
@@ -116,13 +118,17 @@ public sealed class MainWindow:Window
         sidebar.Children.Add(Button("Preview resources",()=>ProfileAction("stage-assets")));
         sidebar.Children.Add(Button("Undo profile change",()=>ProfileAction("rollback")));
         sidebar.Children.Add(Button("Restore prior stage",()=>ProfileAction("stage-rollback")));
+        sidebar.Children.Add(new Separator());
+        sidebar.Children.Add(Heading("Create a resource pack"));
+        sidebar.Children.Add(resourceId); sidebar.Children.Add(archiveTarget);
+        sidebar.Children.Add(Button("Create pack folder",()=>Action("Create resource pack",async()=>{ var result=await Client.Run("create-resource",resourceId.Text??"",archiveTarget.Text??""); details.Text=result.ToString(); })));
         var sideScroll=new ScrollViewer{Content=sidebar,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
         work.Children.Add(Card(sideScroll));
         var main=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto,Auto,*"),RowSpacing=7};
         var modHeading=Heading("Packages");main.Children.Add(modHeading);
         main.Children.Add(mods);Grid.SetRow(mods,1);
         var buttons=new WrapPanel{Orientation=Orientation.Horizontal};
-        foreach(var b in new[]{Button("Add folder",AddFolder),Button("Enable",()=>ModAction("enable")),Button("Disable",()=>ModAction("disable")),Button("Remove",()=>ModAction("remove"))}) {
+        foreach(var b in new[]{Button("Add folder",AddFolder),Button("Enable",()=>ModAction("enable")),Button("Disable",()=>ModAction("disable")),Button("Refresh reviewed bytes",()=>ModAction("refresh")),Button("Remove",()=>ModAction("remove"))}) {
             b.Margin=new Thickness(0,0,6,6);buttons.Children.Add(b);
         }
         main.Children.Add(buttons);Grid.SetRow(buttons,2);
@@ -145,11 +151,11 @@ public sealed class MainWindow:Window
         button.Click+=async (_,_)=>await execute();actions.Add(button);return button;
     }
     async Task Action(string label,Func<Task> execute) {
-        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;
+        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(Exception e){status.Text=label+" failed. "+e.Message;details.Text=e.Message;}
-        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;}
+        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;}
     }
     async Task BrowseWorkspace() {
         var chosen=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose an existing workbench workspace",AllowMultiple=false});
@@ -214,6 +220,9 @@ public sealed class MainWindow:Window
         using(var restored=JsonDocument.Parse(details.Text??""))
             if(restored.RootElement.GetProperty("revision").GetString()!=rev) throw new IOException("Restore prior stage failed.");
         await ClickHeadless("Undo profile change");
+        resourceId.Text="my-resources"; archiveTarget.Text="GameData/Root.wad"; await ClickHeadless("Create pack folder");
+        using(var created=JsonDocument.Parse(details.Text??""))
+            if(!File.Exists(Path.Combine(created.RootElement.GetProperty("folder").GetString()!,"spiralmod.json"))) throw new IOException("Resource pack was not created.");
         Console.WriteLine("Workbench desktop buttons, actual bundled CLI, stage plan, disable and rollback passed headlessly.");
     }
 

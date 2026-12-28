@@ -54,3 +54,15 @@ dotnet $wb $work stage-assets first-mod
 ```
 
 This checks the selected stage's receipt before and after planning. It uses the runtime dependency resolver and overlay planner without loading assemblies. The JSON reports the exact staged revision, resolved order, archive/collection targets, entry paths, winning package, relative source path, byte count, SHA-256 and overridden packages. Unordered conflicts or ambiguous soft ordering fail the preview; missing directories, duplicate contributions and altered staged bytes also fail. Data-only resources remain original mod-authored files. There are no archive writes, client launch, proprietary asset extraction or server changes. The output is a preparation and review artifact, not a claim of client compatibility or an installer.
+
+## Create your own resource pack
+
+In the desktop sidebar, enter a unique lowercase pack id and the relative `.wad` archive name, then choose **Create pack folder**. CLI equivalent:
+
+```powershell
+dotnet $wb $work create-resource my-resources GameData/Root.wad
+```
+
+The workbench creates a new `authored/my-resources` directory, a valid data-only manifest, an `assets/` directory and a short guide. It refuses to overwrite an existing pack. Add original resources into `assets/` using their intended relative entry names, then add that package folder to a profile, enable and stage. The selected archive is an author-provided target, not a verified compatibility claim.
+
+Use **Refresh reviewed bytes** (CLI `refresh <profile> <modid>`) after editing a package. It re-reads the same id and new digest, disables the package for review, and revalidates the profile before saving. Re-enable intentionally before creating a new stage. Old staged revisions remain independent; profile rollback and stage rollback do not replace authoring files.
