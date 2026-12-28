@@ -4,6 +4,7 @@
 // Locale/English/*.lang, UTF-16, CRLF, header and three-line records.
 // No upstream code or original strings are exported.
 using System.Text;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace SpiralLoader.Runtime.Assets;
@@ -71,7 +72,38 @@ internal sealed class ClientLocaleFile
         foreach(var p in obj.EnumerateObject())Need(names.Add(p.Name)&&fields.Contains(p.Name,StringComparer.Ordinal),"Duplicate or unknown locale patch field.");
         Need(names.SetEquals(fields),"Missing locale patch field.");
     }
-    internal byte[] Apply(byte[] patch)
+    // A shard has exactly one original record. Its canonical path makes the
+    // existing per-file dependency resolver detect two independent edits to
+    // that same ID, while allowing unrelated record edits to coexist.
+    internal static string? ShardTarget(string path)
+    {
+        const string separator=".lang.patches/";
+        int i=path.IndexOf(separator,StringComparison.Ordinal);
+        if(i<0)return null;
+        string target=path[..(i+5)],suffix=path[(i+separator.Length)..];
+        return IsLocalePath(target)&&suffix.Length==69&&suffix.EndsWith(".json",StringComparison.Ordinal)
+            &&suffix[..64].All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f')?target:null;
+    }
+    internal static string? TargetForPatch(string entry)
+    {
+        if(entry.EndsWith(".lang.patch.json",StringComparison.Ordinal))
+        {
+            string target=entry[..^".patch.json".Length];
+            return IsLocalePath(target)?target:null;
+        }
+        return ShardTarget(entry);
+    }
+    internal static string ShardPath(string target,byte[] patch)
+    {
+        Need(IsLocalePath(target),"Expected an exact English locale target.");
+        var replacements=ReadPatch(patch);
+        Need(replacements.Count==1,"A locale shard must define exactly one record.");
+        string id=replacements.Single().Key;
+        var hash=Convert.ToHexString(SHA256.HashData(new UTF8Encoding(false,true).GetBytes(id))).ToLowerInvariant();
+        return target+".patches/"+hash+".json";
+    }
+
+    internal static Dictionary<string,string> ReadPatch(byte[] patch)
     {
         Need(patch.Length is >0 and <=MaxPatch,"Locale patch exceeds the 1 MiB bound.");
         using var doc=JsonDocument.Parse(patch,new JsonDocumentOptions{MaxDepth=8});var root=doc.RootElement;
@@ -79,14 +111,36 @@ internal sealed class ClientLocaleFile
         Need(root.GetProperty("schema").ValueKind==JsonValueKind.Number&&root.GetProperty("schema").TryGetInt32(out int schema)&&schema==1,"Unsupported locale patch schema.");
         var changes=root.GetProperty("replacements");
         Need(changes.ValueKind==JsonValueKind.Array&&changes.GetArrayLength() is >0 and <=256,"Expected up to 256 original locale replacements.");
-        var edited=(string[])lines.Clone();var seen=new HashSet<string>(StringComparer.Ordinal);
+        var result=new Dictionary<string,string>(StringComparer.Ordinal);
         foreach(var item in changes.EnumerateArray())
         {
             ExactFields(item,"id","text");var idValue=item.GetProperty("id");var newText=item.GetProperty("text");
             Need(idValue.ValueKind==JsonValueKind.String&&newText.ValueKind==JsonValueKind.String,"Locale id and original text must be strings.");
             string id=idValue.GetString()!,value=newText.GetString()!;
-            Need(ValidId(id)&&seen.Add(id)&&records.ContainsKey(id),"Locale id must be exact, unique and already present.");
+            Need(ValidId(id)&&result.TryAdd(id,value),"Locale id must be exact and unique.");
             Need(value.Length<=4096&&!value.Any(c=>char.IsControl(c)||c is '\u2028' or '\u2029'),"Original locale text must be a single bounded line without control characters.");
+        }
+        return result;
+    }
+    internal static byte[] MergeShards(IEnumerable<(string Path,byte[] Patch)> shards,string target)
+    {
+        var merged=new SortedDictionary<string,string>(StringComparer.Ordinal);
+        foreach(var shard in shards)
+        {
+            Need(ShardPath(target,shard.Patch)==shard.Path,"Locale shard path does not match its exact record ID.");
+            var entry=ReadPatch(shard.Patch).Single();
+            Need(merged.TryAdd(entry.Key,entry.Value)&&merged.Count<=256,"Duplicate locale shard ID or too many replacements.");
+        }
+        var patch=JsonSerializer.SerializeToUtf8Bytes(new{schema=1,replacements=merged.Select(x=>new{id=x.Key,text=x.Value})});
+        Need(patch.Length<=MaxPatch,"Combined locale shards exceed the 1 MiB bound.");
+        return patch;
+    }
+    internal byte[] Apply(byte[] patch)
+    {
+        var edited=(string[])lines.Clone();
+        foreach(var (id,value) in ReadPatch(patch))
+        {
+            Need(records.ContainsKey(id),"Locale id must already be present.");
             edited[records[id]+2]=value;
         }
         return Encode(encoding,edited);

@@ -65,7 +65,7 @@ static partial class Workbench
         Require(entries.Length is > 0 and <= 128 && entries.All(e =>
             (e.entryPath.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) && e.bytes >= 128 ||
              allowExtendedResources && e.entryPath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) && e.bytes >= 44 ||
-             allowExtendedResources && e.entryPath.EndsWith(".lang.patch.json", StringComparison.Ordinal) && e.bytes is >0 and <=1024*1024)
+             allowExtendedResources && ClientLocaleFile.TargetForPatch(e.entryPath)!=null && e.bytes is >0 and <=1024*1024)
             && e.bytes <= 16 * 1024 * 1024) && entries.Sum(e => e.bytes) <= 64L * 1024 * 1024,
             allowExtendedResources ? "Client materialization admits only bounded DDS, PCM WAV and English locale text patches." :
             "Client materialization admits only bounded DDS replacements; other resource kinds are not materialized.");
@@ -83,6 +83,26 @@ static partial class Workbench
             return new ClientResourceReplacement(PathRules.Normalize(e.entryPath), File.ReadAllBytes(file), e.sha256);
         }).ToArray();
         return (token, pinned, replacements);
+    }
+
+    static int AddClientLocaleRecord(string workspace,string id,string source,string target)
+    {
+        AuthoredPackPath(workspace,id);
+        Require(Path.IsPathFullyQualified(source),"Choose an absolute path to original locale patch JSON.");
+        PortableResourceParts(target);
+        using var input=File.OpenRead(SafeFile(source));
+        Require(input.Length is >0 and <=1024*1024,"Expected bounded original locale patch JSON.");
+        byte[] patch=new byte[(int)input.Length];
+        input.ReadExactly(patch);
+        Require(input.ReadByte()==-1,"Locale source changed during read.");
+        string entry=ClientLocaleFile.ShardPath(PathRules.Normalize(target),patch);
+        string temp=Path.Combine(SafeDir(Path.Combine(workspace,"authored")),"locale-shard-"+Guid.NewGuid().ToString("N")+".tmp");
+        try
+        {
+            using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){file.Write(patch);file.Flush(true);}
+            return AddOriginalResource(workspace,id,temp,entry,new{localeTarget=target,recordCount=1});
+        }
+        finally{if(File.Exists(temp))File.Delete(SafeFile(temp));}
     }
 
     static int InspectClientSound(string archive,string baseSha,string entry)

@@ -157,4 +157,91 @@ public sealed class ClientLocalePatchTests
         await Reject("verify-client-pack","demo",revision,sha);
         Assert.Equal(first,File.ReadAllBytes(root));Assert.Equal(second,File.ReadAllBytes(zone));
     }
+
+    [Fact]
+    public void LocaleShardsMergeWithoutOverwritingUnrelatedRecord()
+    {
+        byte[] a=Patch("00001","New first"),b=Patch("00002","New second"),wad=Wad(Encode(Original),true);
+        string pa=ClientLocaleFile.ShardPath(Entry,a),pb=ClientLocaleFile.ShardPath(Entry,b);
+        Assert.NotEqual(pa,pb);
+        using var source=new MemoryStream(wad,false);using var output=new MemoryStream();
+        var result=ClientTextureArchive.BuildResources(source,output,Sha(wad),[new(pa,a,Sha(a)),new(pb,b,Sha(b))],true);
+        Assert.Single(result.Changes);
+        Assert.Equal(Encode(Original.Replace("Original training phrase","New first").Replace("Unchanged original phrase","New second")),ReadLocale(output.ToArray()));
+    }
+
+    [Theory]
+    [InlineData("forged-id")]
+    [InlineData("wrong-hash")]
+    [InlineData("mixed")]
+    [InlineData("duplicate")]
+    [InlineData("disabled")]
+    [InlineData("unknown-id")]
+    [InlineData("multiple-records")]
+    public void LocaleShardRejectsAmbiguousOrInvalidContributions(string problem)
+    {
+        byte[] a=Patch("00001","New first"),b=Patch("00002","New second"),wad=Wad(Encode(Original),true);
+        string pa=ClientLocaleFile.ShardPath(Entry,a),pb=ClientLocaleFile.ShardPath(Entry,b);
+        var entries=new List<ClientResourceReplacement>{new(pa,a,Sha(a))};
+        switch(problem)
+        {
+            case "forged-id":entries.Add(new(pb,a,Sha(a)));break;
+            case "wrong-hash":entries.Add(new(pb,b,Sha(a)));break;
+            case "mixed":entries.Add(new(PatchEntry,b,Sha(b)));break;
+            case "duplicate":entries.Add(new(pa,a,Sha(a)));break;
+            case "unknown-id":byte[] unknown=Patch("99999","Unknown");entries.Add(new(ClientLocaleFile.ShardPath(Entry,unknown),unknown,Sha(unknown)));break;
+            case "multiple-records":
+                byte[] multiple=JsonSerializer.SerializeToUtf8Bytes(new{schema=1,replacements=new[]{new{id="00001",text="a"},new{id="00002",text="b"}}});
+                entries.Add(new(pb,multiple,Sha(multiple)));break;
+        }
+        using var source=new MemoryStream(wad,false);using var output=new MemoryStream();
+        Assert.Throws<InvalidDataException>(()=>ClientTextureArchive.BuildResources(source,output,Sha(wad),entries,problem!="disabled"));
+        Assert.Equal(0,output.Length);
+    }
+
+    [Fact]
+    public async Task DistinctClientLocaleModsComposeWhileSameRecordConflicts()
+    {
+        using var temp=new TempDirectory();string workspace=Path.Combine(temp.Path,"workbench"),archive=Path.Combine(temp.Path,"Root.wad");
+        byte[] wad=Wad(Encode(Original),true);File.WriteAllBytes(archive,wad);
+        string tool=typeof(ClientLocalePatchTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a=>a.Key=="WorkbenchPath").Value!;
+        async Task<JsonDocument> Run(params string[] args){var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,..args]);Assert.True(r.ExitCode==0,r.Output);return JsonDocument.Parse(r.Output);}
+        async Task Reject(params string[] args){var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,..args]);Assert.NotEqual(0,r.ExitCode);}
+        using var init=await Run("init");using var profile=await Run("create","demo");
+        foreach(var (id,record,text) in new[]{("first-art","00001","First mod"),("second-art","00002","Second mod"),("third-art","00001","Conflict")})
+        {
+            string path=Path.Combine(temp.Path,id+".json");File.WriteAllBytes(path,Patch(record,text));
+            using var pack=await Run("create-resource",id,"GameData/Root.wad");
+            using var add=await Run("add-client-locale-record",id,path,Entry);
+            Assert.Equal(ClientLocaleFile.ShardPath(Entry,File.ReadAllBytes(path)),add.RootElement.GetProperty("entry").GetString());
+            using var attach=await Run("add-authored","demo",id);
+            if(id!="third-art"){using var enable=await Run("enable","demo",id);}
+        }
+        using var stage=await Run("stage","demo");string revision=stage.RootElement.GetProperty("revision").GetString()!;
+        using var preview=await Run("stage-assets","demo");Assert.Equal(2,preview.RootElement.GetProperty("entries").GetArrayLength());
+        using var match=await Run("match-wad","demo","GameData/Root.wad",archive);Assert.Equal(2,match.RootElement.GetProperty("exactReplacements").GetInt32());
+        using var pin=await Run("record-wad-reference","demo","GameData/Root.wad",archive,revision);
+        using var built=await Run("build-client-pack","demo",revision,"GameData/Root.wad",archive,Sha(wad));
+        var result=built.RootElement;string folder=result.GetProperty("packPath").GetString()!,sha=result.GetProperty("receiptSha256").GetString()!;
+        string patched=Path.Combine(folder,result.GetProperty("archives")[0].GetProperty("File").GetString()!);
+        Assert.Equal(Encode(Original.Replace("Original training phrase","First mod").Replace("Unchanged original phrase","Second mod")),ReadLocale(File.ReadAllBytes(patched)));
+        using var check=await Run("verify-client-pack","demo",revision,sha);
+        using var third=await Run("enable","demo","third-art");using var next=await Run("stage","demo");
+        await Reject("stage-assets","demo");
+        await Reject("record-wad-reference","demo","GameData/Root.wad",archive,next.RootElement.GetProperty("revision").GetString()!);
+        string manifestPath=Path.Combine(workspace,"authored","third-art","spiralmod.json");
+        var manifest=System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
+        manifest["loadAfter"]=new System.Text.Json.Nodes.JsonArray(System.Text.Json.Nodes.JsonValue.Create("first-art"));
+        File.WriteAllText(manifestPath,manifest.ToJsonString());
+        using var refresh=await Run("refresh","demo","third-art");
+        using var enabledAgain=await Run("enable","demo","third-art");
+        using var ordered=await Run("stage","demo");string orderedRevision=ordered.RootElement.GetProperty("revision").GetString()!;
+        using var orderedPreview=await Run("stage-assets","demo");
+        Assert.Equal(2,orderedPreview.RootElement.GetProperty("entries").GetArrayLength());
+        using var orderedPin=await Run("record-wad-reference","demo","GameData/Root.wad",archive,orderedRevision);
+        using var orderedBuild=await Run("build-client-resources","demo","GameData/Root.wad",archive,Sha(wad),orderedRevision);
+        string output=orderedBuild.RootElement.GetProperty("archivePath").GetString()!;
+        Assert.Equal(Encode(Original.Replace("Original training phrase","Conflict").Replace("Unchanged original phrase","Second mod")),ReadLocale(File.ReadAllBytes(output)));
+        Assert.Equal(wad,File.ReadAllBytes(archive));
+    }
 }

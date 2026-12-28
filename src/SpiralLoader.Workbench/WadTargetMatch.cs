@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using SpiralLoader.Runtime.Manifest;
+using SpiralLoader.Runtime.Assets;
 
 namespace SpiralLoader.Workbench;
 
@@ -16,13 +17,14 @@ static partial class Workbench
         var plan=BuildAssetPreview(root,revision,profile);Require(plan.valid,"Resolve resource conflicts before checking targets.");
         var selected=plan.entries.Where(e=>e.kind=="Wad"&&e.target.Equals(target,StringComparison.OrdinalIgnoreCase)).ToArray();
         Require(selected.Length>0,"No staged resources declare this archive target.");
-        var byPath=selected.ToDictionary(e=>PathRules.Normalize(e.entryPath),_=>new List<string>(2),StringComparer.OrdinalIgnoreCase);
+        string Actual(PreviewEntry e)=>ClientLocaleFile.TargetForPatch(PathRules.Normalize(e.entryPath))??PathRules.Normalize(e.entryPath);
+        var byPath=selected.Select(Actual).Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(e=>e,_=>new List<string>(2),StringComparer.OrdinalIgnoreCase);
         var info=ReadWadDirectory(archive,meta=>{
             string name=PathRules.Normalize(meta.entry);
             if(byPath.TryGetValue(name,out var list)&&list.Count<2)list.Add(name);
         });
         var entries=selected.Select(e=>{
-            string path=PathRules.Normalize(e.entryPath);var matches=byPath[path];
+            string path=Actual(e);var matches=byPath[path];
             string status=matches.Count switch{0=>"new-entry",1=>matches[0]==path?"exact-replacement":"case-mismatch",_=>"ambiguous"};
             return new{e.entryPath,e.modId,e.sha256,status,matchedNames=matches};
         }).ToArray();

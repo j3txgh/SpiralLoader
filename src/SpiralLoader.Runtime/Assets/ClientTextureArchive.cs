@@ -245,12 +245,35 @@ internal static class ClientTextureArchive
             "Base archive identity or size mismatch.");
         Need(replacements.Count is > 0 and <= 128 && replacements.Sum(r => (long)r.Data.Length) <= TotalTextureLimit,
             "Resource replacement count or size exceeds bounds.");
+        // Validate every staged contribution before grouping one-record shards.
+        // Legacy whole-file JSON patches and shards cannot mix for the same target.
+        var contributions=new List<ClientResourceReplacement>();
+        var shards=new Dictionary<string,List<(string Path,byte[] Patch)>>(StringComparer.Ordinal);
+        foreach(var replacement in replacements)
+        {
+            Need(ValidSha(replacement.Sha256)&&Sha(replacement.Data)==replacement.Sha256,"Replacement hash mismatch.");
+            var name=replacement.Entry.Replace('\\','/');
+            string? target=allowExtendedResources?ClientLocaleFile.ShardTarget(name):null;
+            if(target==null)contributions.Add(replacement);
+            else
+            {
+                if(!shards.TryGetValue(target,out var list))shards.Add(target,list=[]);
+                list.Add((name,replacement.Data));
+            }
+        }
+        foreach(var (target,list) in shards)
+        {
+            Need(!contributions.Any(r=>ClientLocaleFile.TargetForPatch(r.Entry.Replace('\\','/'))?.Equals(target,StringComparison.OrdinalIgnoreCase)==true),
+                "Do not mix whole locale patches and individual locale shards for the same entry.");
+            byte[] patch=ClientLocaleFile.MergeShards(list,target);
+            contributions.Add(new(target+".patch.json",patch,Sha(patch)));
+        }
         var entries = Directory(source);
         var byName = entries.ToDictionary(e => e.Name, StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var changes = new List<ClientTextureChange>(); var patches = new List<Patch>();
         long outputLength = source.Length;
-        foreach (var replacement in replacements)
+        foreach (var replacement in contributions)
         {
             string name = replacement.Entry.Replace('\\', '/');
             bool wave = allowExtendedResources && name.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);

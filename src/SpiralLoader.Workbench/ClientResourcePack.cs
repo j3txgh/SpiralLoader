@@ -117,8 +117,8 @@ static partial class Workbench
             string path=SafeFile(Path.Combine(folder,archive.File));
             Require(new FileInfo(path).Length==archive.Receipt.Bytes&&HashFile(path)==archive.Receipt.OutputSha256,
                 "Output archive differs from the recorded build: "+archive.Target);
-            var entries=plan.entries.Where(e=>e.target==archive.Target).Select(e=>e.entryPath.EndsWith(".lang.patch.json",StringComparison.Ordinal)
-                ?e.entryPath[..^".patch.json".Length]:e.entryPath).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+            var entries=plan.entries.Where(e=>e.target==archive.Target)
+                .Select(e=>ClientLocaleFile.TargetForPatch(e.entryPath)??e.entryPath).Distinct(StringComparer.Ordinal).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
             Require(archive.Receipt.Changes.Select(c=>c.Entry).OrderBy(x=>x,StringComparer.Ordinal).SequenceEqual(entries),
                 "Pack receipt does not cover all staged resource contributions.");
         }

@@ -244,3 +244,25 @@ opaque archive filenames back to their precise game-data target paths. This
 output contains local base data and is **not redistributable**. This command does
 not install, launch, or demonstrate native client acceptance; it does not add
 new game object IDs or executable logic.
+
+### Independent locale records from multiple mods
+
+Each mod can contribute a single original locale-record JSON file with the same
+`schema: 1` and `replacements` array as above (exactly one entry). Use the
+authoring command to generate its stable record-specific path:
+
+```text
+dotnet SpiralLoader.Workbench.dll <workspace> add-client-locale-record <pack-id> <absolute-original-json> Locale/English/Spells.lang
+```
+
+The file is stored as `Locale/English/Spells.lang.patches/<SHA256-of-exact-ID>.json`.
+Distinct records coexist without whole-file overrides; two unordered mods
+editing the same ID trigger the usual asset conflict. Explicit load ordering
+retains the normal same-resource override rule. Review the staged profile and
+record the local WAD reference as usual, then build the resource archive or
+complete client pack. The builder independently validates every shard's content
+hash and exact ID-derived path, combines selected records deterministically,
+and patches the existing locale file once. The legacy aggregate
+`Spells.lang.patch.json` and individual records cannot mix for the same base
+entry. Missing original IDs and malformed or conflicting contributions fail
+before publication. No new game IDs or native gameplay capability are implied.
