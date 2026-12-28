@@ -9,7 +9,7 @@ using SpiralLoader.Runtime.Resolution;
 
 namespace SpiralLoader.Workbench;
 
-record PreviewEntry(string kind,string target,string entryPath,string modId,string source,long bytes,string sha256,IReadOnlyList<string> overrides);
+record PreviewEntry(string kind,string target,string entryPath,string modId,string source,long bytes,string sha256,IReadOnlyList<string> overrides,string? expectedOriginalSha256=null);
 record PreviewDiagnostic(string modId,string Code,string Message,string severity);
 record ResourcePreview(int schema,string profile,string revision,bool valid,string[] loadOrder,PreviewEntry[] entries,IReadOnlyList<AssetConflict> conflicts,PreviewDiagnostic[] diagnostics,string scope);
 
@@ -57,13 +57,14 @@ static partial class Workbench
                 }
             }
         }
+        var pins=ordered.ToDictionary(r=>r.Id,r=>ReadClientPins(r.Directory,r.Manifest!),StringComparer.Ordinal);
         var entries=plan.Overrides.Select(o=>{
             using var file=File.OpenRead(SafeFile(o.SourceFile));
             long bytes=file.Length;
             string sha=Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant();
             Require(file.Length==bytes,"Asset changed during inspection.");
             return new PreviewEntry(o.Kind.ToString(),o.Target,o.EntryPath,o.ModId,
-                Path.GetRelativePath(mods,o.SourceFile).Replace('\\','/'),bytes,sha,o.Overrides);
+                Path.GetRelativePath(mods,o.SourceFile).Replace('\\','/'),bytes,sha,o.Overrides,pins[o.ModId].GetValueOrDefault((o.Target,o.EntryPath)));
         }).ToArray();
         VerifyStage(root,revision);
         return new ResourcePreview(1,profile,revision,!plan.HasConflicts,ordered.Select(r=>r.Id).ToArray(),entries,plan.Conflicts,diagnostics,

@@ -10,7 +10,7 @@ using System.Text;
 namespace SpiralLoader.Runtime.Assets;
 
 internal record ClientTextureReplacement(string Entry, byte[] Dds, string Sha256);
-internal record ClientResourceReplacement(string Entry, byte[] Data, string Sha256);
+internal record ClientResourceReplacement(string Entry, byte[] Data, string Sha256, string? ExpectedOriginalSha256 = null);
 internal record ClientTextureChange(string Entry, long Offset, long Bytes, string OriginalSha256, string PatchedSha256);
 internal record ClientTextureReceipt(string BaseSha256, string OutputSha256, long Bytes, IReadOnlyList<ClientTextureChange> Changes);
 internal sealed record ClientTextureLayout(uint Width, uint Height, uint Mips, uint Pitch, uint Flags, uint FourCc, uint Bits,
@@ -248,25 +248,28 @@ internal static class ClientTextureArchive
         // Validate every staged contribution before grouping one-record shards.
         // Legacy whole-file JSON patches and shards cannot mix for the same target.
         var contributions=new List<ClientResourceReplacement>();
-        var shards=new Dictionary<string,List<(string Path,byte[] Patch)>>(StringComparer.Ordinal);
+        var shards=new Dictionary<string,List<(string Path,byte[] Patch,string? Pin)>>(StringComparer.Ordinal);
         foreach(var replacement in replacements)
         {
             Need(ValidSha(replacement.Sha256)&&Sha(replacement.Data)==replacement.Sha256,"Replacement hash mismatch.");
+            Need(replacement.ExpectedOriginalSha256==null||ValidSha(replacement.ExpectedOriginalSha256),"Invalid expected original entry SHA.");
             var name=replacement.Entry.Replace('\\','/');
             string? target=allowExtendedResources?ClientLocaleFile.ShardTarget(name):null;
             if(target==null)contributions.Add(replacement);
             else
             {
                 if(!shards.TryGetValue(target,out var list))shards.Add(target,list=[]);
-                list.Add((name,replacement.Data));
+                list.Add((name,replacement.Data,replacement.ExpectedOriginalSha256));
             }
         }
         foreach(var (target,list) in shards)
         {
             Need(!contributions.Any(r=>ClientLocaleFile.TargetForPatch(r.Entry.Replace('\\','/'))?.Equals(target,StringComparison.OrdinalIgnoreCase)==true),
                 "Do not mix whole locale patches and individual locale shards for the same entry.");
-            byte[] patch=ClientLocaleFile.MergeShards(list,target);
-            contributions.Add(new(target+".patch.json",patch,Sha(patch)));
+            var pins=list.Select(r=>r.Pin).Where(p=>p!=null).Distinct(StringComparer.Ordinal).ToArray();
+            Need(pins.Length<=1,"Locale mods require different original entry hashes.");
+            byte[] patch=ClientLocaleFile.MergeShards(list.Select(r=>(r.Path,r.Patch)),target);
+            contributions.Add(new(target+".patch.json",patch,Sha(patch),pins.SingleOrDefault()));
         }
         var entries = Directory(source);
         var byName = entries.ToDictionary(e => e.Name, StringComparer.Ordinal);
@@ -286,6 +289,7 @@ internal static class ClientTextureArchive
             Need(byName.TryGetValue(name, out var entry), "Resource must already exist with the exact same archive name.");
             var (original, native) = ReadTarget(source, entries, entry!);
             string prior = Sha(original);
+            Need(replacement.ExpectedOriginalSha256==null||prior==replacement.ExpectedOriginalSha256, "Original entry hash differs from the reviewed mod target: "+name);
             int payloadOffset, payloadLength;
             if (wave)
             {

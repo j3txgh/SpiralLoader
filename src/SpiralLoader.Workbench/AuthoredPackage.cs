@@ -11,6 +11,7 @@ static partial class Workbench
 
     static AuthoredFile[] AuthoredFiles(string folder,bool requireResources=true)
     {
+        ReadClientPins(folder,Manifest(folder));
         var entries=new List<AuthoredFile>();
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var pending=new Stack<string>();pending.Push(folder);
@@ -26,7 +27,7 @@ static partial class Workbench
                 pending.Push(item);continue;
             }
             bool resource=name.StartsWith("assets/",StringComparison.Ordinal);
-            Require(resource||name is "spiralmod.json" or "HOW-TO.txt" or "LICENSE" or "LICENSE.txt" or "README.md","Unexpected authored file; only pack metadata and original assets may be exported.");
+            Require(resource||name is "spiralmod.json" or "HOW-TO.txt" or "LICENSE" or "LICENSE.txt" or "README.md" or ClientPinFile,"Unexpected authored file; only pack metadata and original assets may be exported.");
             Require(!resource||!banned.Contains(Path.GetExtension(name),StringComparer.OrdinalIgnoreCase),"Archives and executable files are not accepted as authored resources.");
             using var input=File.OpenRead(SafeFile(item));
             long size=input.Length;total=checked(total+size);Require(total<=Limit,"Authored package size cap exceeded.");
@@ -119,7 +120,7 @@ static partial class Workbench
             Require(name==PathRules.Normalize(name),"Portable package paths must use forward slashes.");
             string[] parts=PortableResourceParts(name);
             bool data=name.StartsWith("assets/",StringComparison.Ordinal);
-            Require(data||name is "spiralmod.json" or "HOW-TO.txt" or "LICENSE" or "LICENSE.txt" or "README.md","Unexpected package entry.");
+            Require(data||name is "spiralmod.json" or "HOW-TO.txt" or "LICENSE" or "LICENSE.txt" or "README.md" or ClientPinFile,"Unexpected package entry.");
             string[] banned=[".wad",".exe",".dll",".com",".bat",".cmd",".ps1",".msi",".sys",".scr",".lnk"];
             Require(!data||!banned.Contains(Path.GetExtension(name),StringComparer.OrdinalIgnoreCase),"Executable or archive resource entry is not supported.");
             int mode=(file.ExternalAttributes>>16)&0xf000;

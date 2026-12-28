@@ -287,3 +287,29 @@ at the target duration. Both explicit duration adjustments use a short tail
 fade. The original remains unchanged. Review the generated resource, stage
 the profile, record the WAD reference, and build the pack normally. No base
 sample extraction, music generation, playback or installation is performed.
+
+### Pin an authored resource against game updates
+
+An exact original entry identity can travel with a texture, sound or locale mod.
+After adding its original contribution to a pack, use:
+
+```text
+dotnet SpiralLoader.Workbench.dll <workspace> pin-client-resource <pack-id> <absolute-local-base.wad> <base-sha256> <contribution-path>
+```
+
+Use the authored resource path, including the generated record-specific JSON
+path for a locale record. SpiralLoader verifies the selected local archive,
+reads the supported existing entry, and records only its decoded SHA-256
+in the pack's `client-target-pins.json`. The metadata travels with authored
+exports/imports and is included in the reviewed staged package hash. It is
+not a native WAD entry. An existing pin is not overwritten automatically.
+Refresh/re-enable the pack after pinning.
+
+The client materializer fails before publishing if the selected local
+original entry differs from a winning contribution's pin, even when the
+whole-archive SHA was explicitly updated. Conversely, unrelated archive
+changes or compression differences can pass when the pinned decoded entry
+remains identical and the new archive itself is explicitly reviewed.
+Multiple locale record pins for the same entry must agree. Unpinned legacy
+packs retain their previous behavior; inspect staged asset metadata for pins.
+The pin is a compatibility guard, not a signature or a native playtest.

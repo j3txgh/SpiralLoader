@@ -121,6 +121,12 @@ static partial class Workbench
                 .Select(e=>ClientLocaleFile.TargetForPatch(e.entryPath)??e.entryPath).Distinct(StringComparer.Ordinal).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
             Require(archive.Receipt.Changes.Select(c=>c.Entry).OrderBy(x=>x,StringComparer.Ordinal).SequenceEqual(entries),
                 "Pack receipt does not cover all staged resource contributions.");
+            foreach(var item in plan.entries.Where(e=>e.target==archive.Target&&e.expectedOriginalSha256!=null))
+            {
+                string actual=ClientLocaleFile.TargetForPatch(item.entryPath)??item.entryPath;
+                Require(archive.Receipt.Changes.Single(c=>c.Entry==actual).OriginalSha256==item.expectedOriginalSha256,
+                    "Pack receipt does not match the mod's reviewed original entry hash.");
+            }
         }
         Require(Directory.EnumerateFileSystemEntries(folder).Select(Path.GetFileName).ToHashSet(StringComparer.Ordinal).SetEquals(expected)
             && !Directory.EnumerateDirectories(folder).Any(),"Unexpected files in complete client pack.");

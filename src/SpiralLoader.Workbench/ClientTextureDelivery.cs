@@ -80,7 +80,7 @@ static partial class Workbench
             Require(PathRules.IsSafeRelativePath(e.source), "Invalid staged source path.");
             string file = SafeFile(Path.Combine(mods, e.source));
             Require(new FileInfo(file).Length == e.bytes, "Staged resource size changed.");
-            return new ClientResourceReplacement(PathRules.Normalize(e.entryPath), File.ReadAllBytes(file), e.sha256);
+            return new ClientResourceReplacement(PathRules.Normalize(e.entryPath), File.ReadAllBytes(file), e.sha256,e.expectedOriginalSha256);
         }).ToArray();
         return (token, pinned, replacements);
     }

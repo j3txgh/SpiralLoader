@@ -244,4 +244,67 @@ public sealed class ClientLocalePatchTests
         Assert.Equal(Encode(Original.Replace("Original training phrase","Conflict").Replace("Unchanged original phrase","Second mod")),ReadLocale(File.ReadAllBytes(output)));
         Assert.Equal(wad,File.ReadAllBytes(archive));
     }
+
+    [Fact]
+    public void OriginalTargetPinBindsDecodedResourceNotCompressionOrContainer()
+    {
+        byte[] raw=Encode(Original),changed=Encode(Original.Replace("Original training phrase","Changed base phrase")),patch=Patch();
+        foreach(bool packed in new[]{false,true})
+        {
+            byte[] wad=Wad(raw,packed);using var source=new MemoryStream(wad,false);using var output=new MemoryStream();
+            var result=ClientTextureArchive.BuildResources(source,output,Sha(wad),[new(PatchEntry,patch,Sha(patch),Sha(raw))],true);
+            Assert.Equal(Sha(raw),Assert.Single(result.Changes).OriginalSha256);
+        }
+        byte[] newer=Wad(changed,true);using var updated=new MemoryStream(newer,false);using var denied=new MemoryStream();
+        Assert.Throws<InvalidDataException>(()=>ClientTextureArchive.BuildResources(updated,denied,Sha(newer),[new(PatchEntry,patch,Sha(patch),Sha(raw))],true));
+        Assert.Equal(0,denied.Length);
+        byte[] a=Patch("00001","Change A"),b=Patch("00002","Change B");byte[] originalWad=Wad(raw,true);
+        using var both=new MemoryStream(originalWad,false);using var output2=new MemoryStream();
+        Assert.Throws<InvalidDataException>(()=>ClientTextureArchive.BuildResources(both,output2,Sha(originalWad),
+            [new(ClientLocaleFile.ShardPath(Entry,a),a,Sha(a),Sha(raw)),new(ClientLocaleFile.ShardPath(Entry,b),b,Sha(b),Sha(changed))],true));
+        Assert.Equal(0,output2.Length);
+    }
+    [Fact]
+    public async Task ExportedClientModPinSurvivesImportAndRejectsChangedGameVersion()
+    {
+        using var temp=new TempDirectory();string author=Path.Combine(temp.Path,"author"),workspace=Path.Combine(temp.Path,"imported");
+        string originalDir=Path.Combine(temp.Path,"original"),compatibleDir=Path.Combine(temp.Path,"compatible"),newDir=Path.Combine(temp.Path,"new");
+        foreach(string dir in new[]{originalDir,compatibleDir,newDir})Directory.CreateDirectory(dir);
+        string original=Path.Combine(originalDir,"Root.wad"),compatible=Path.Combine(compatibleDir,"Root.wad"),newer=Path.Combine(newDir,"Root.wad");
+        byte[] raw=Encode(Original),oldWad=Wad(raw,true),compatibleWad=Wad(raw,false),newWad=Wad(Encode(Original.Replace("Original training phrase","Changed base phrase")),true);
+        File.WriteAllBytes(original,oldWad);File.WriteAllBytes(compatible,compatibleWad);File.WriteAllBytes(newer,newWad);
+        string patch=Path.Combine(temp.Path,"patch.json");File.WriteAllBytes(patch,Patch());
+        string tool=typeof(ClientLocalePatchTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a=>a.Key=="WorkbenchPath").Value!;
+        async Task<JsonDocument> Run(string work,params string[] args){var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,work,..args]);Assert.True(r.ExitCode==0,r.Output);return JsonDocument.Parse(r.Output);}
+        async Task Reject(string work,params string[] args){var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,work,..args]);Assert.NotEqual(0,r.ExitCode);}
+        using var init=await Run(author,"init");using var create=await Run(author,"create-resource","locale-art","GameData/Root.wad");
+        using var add=await Run(author,"add-client-locale-record","locale-art",patch,Entry);
+        string contribution=add.RootElement.GetProperty("entry").GetString()!;
+        await Reject(author,"pin-client-resource","locale-art",original,new string('0',64),contribution);
+        await Reject(author,"pin-client-resource","locale-art",original,Sha(oldWad),"Locale/English/NoSuch.lang.patch.json");
+        using var pin=await Run(author,"pin-client-resource","locale-art",original,Sha(oldWad),contribution);
+        Assert.Equal(Sha(raw),pin.RootElement.GetProperty("originalSha256").GetString());
+        await Reject(author,"pin-client-resource","locale-art",original,Sha(oldWad),contribution);
+        using var export=await Run(author,"package-authored","locale-art");
+        string zip=export.RootElement.GetProperty("packagePath").GetString()!;
+        using(var file=File.OpenRead(zip))using(var z=new ZipArchive(file,ZipArchiveMode.Read))Assert.NotNull(z.GetEntry("client-target-pins.json"));
+        using var init2=await Run(workspace,"init");using var imported=await Run(workspace,"import-authored-package",zip);
+        using var profile=await Run(workspace,"create","demo");using var attach=await Run(workspace,"add-authored","demo","locale-art");
+        using var enable=await Run(workspace,"enable","demo","locale-art");using var stage=await Run(workspace,"stage","demo");
+        string revision=stage.RootElement.GetProperty("revision").GetString()!;
+        using var preview=await Run(workspace,"stage-assets","demo");
+        Assert.Equal(Sha(raw),preview.RootElement.GetProperty("entries")[0].GetProperty("expectedOriginalSha256").GetString());
+        using var reference=await Run(workspace,"record-wad-reference","demo","GameData/Root.wad",compatible,revision);
+        using var built=await Run(workspace,"build-client-pack","demo",revision,"GameData/Root.wad",compatible,Sha(compatibleWad));
+        using var verified=await Run(workspace,"verify-client-pack","demo",revision,built.RootElement.GetProperty("receiptSha256").GetString()!);
+        using var next=await Run(workspace,"stage","demo");string revision2=next.RootElement.GetProperty("revision").GetString()!;
+        using var reference2=await Run(workspace,"record-wad-reference","demo","GameData/Root.wad",newer,revision2);
+        await Reject(workspace,"build-client-pack","demo",revision2,"GameData/Root.wad",newer,Sha(newWad));
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(workspace,"staged","demo",revision2),"client-resource-pack*"));
+        Assert.Equal(oldWad,File.ReadAllBytes(original));Assert.Equal(compatibleWad,File.ReadAllBytes(compatible));Assert.Equal(newWad,File.ReadAllBytes(newer));
+        // Pins are package metadata, not native archive entries. Reject malformed metadata before export.
+        string pinPath=Path.Combine(author,"authored","locale-art","client-target-pins.json");
+        File.WriteAllText(pinPath,"{\"schema\":1,\"schema\":1,\"entries\":[]}");
+        await Reject(author,"package-authored","locale-art");
+    }
 }

@@ -195,4 +195,18 @@ public sealed class ClientPcmSoundTests
         byte[] expected=original.ToArray();candidate.AsSpan(44).CopyTo(expected.AsSpan(ClientPcmWave.Parse(original).DataOffset));
         Assert.Equal(expected,actual);Assert.Equal(wad,File.ReadAllBytes(archive));Assert.Equal(authored,File.ReadAllBytes(wav));
     }
+
+    [Fact]
+    public void PinnedSoundRejectsSameLayoutWithChangedOriginalSamples()
+    {
+        byte[] first=Wave(sample:7),second=Wave(sample:8),author=Wave(sample:99);
+        byte[] oldWad=Wad(first,true),newWad=Wad(second,true);
+        using var source=new MemoryStream(oldWad,false);using var good=new MemoryStream();
+        Assert.Equal(Sha(first),Assert.Single(ClientTextureArchive.BuildResources(source,good,Sha(oldWad),
+            [new(Entry,author,Sha(author),Sha(first))],true).Changes).OriginalSha256);
+        using var updated=new MemoryStream(newWad,false);using var bad=new MemoryStream();
+        Assert.Throws<InvalidDataException>(()=>ClientTextureArchive.BuildResources(updated,bad,Sha(newWad),
+            [new(Entry,author,Sha(author),Sha(first))],true));
+        Assert.Equal(0,bad.Length);
+    }
 }
