@@ -115,8 +115,16 @@ public sealed class WorkbenchIntegrationTests
         byte[] before=File.ReadAllBytes(pointer);
         string[] directories=Directory.GetDirectories(root).Order().ToArray();
         using var remove=await Run("remove","second-profile","my-data");
-        using var stagedAdd=await Run("add","second-profile",Path.Combine(sourceMods,"my-data"));
+        var blocked=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,"add","second-profile",Path.Combine(sourceMods,"my-data")]);
+        Assert.NotEqual(0,blocked.ExitCode);
+        Assert.Contains("Cannot admit a package from the staging store",blocked.Output);
+        using var authored=await Run("add-authored","second-profile","my-data");
         using var enable=await Run("enable","second-profile","my-data");
+        // Simulate an existing profile produced before the admission guard; the previous stage stays intact.
+        string profileFile=Path.Combine(workspace,"second-profile.json");
+        var legacy=System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(profileFile))!;
+        legacy["Current"]![0]!["Folder"]=Path.Combine(sourceMods,"my-data");
+        File.WriteAllText(profileFile,legacy.ToJsonString());
         var failed=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,"stage","second-profile"]);
         Assert.NotEqual(0,failed.ExitCode);
         Assert.Contains("Cannot admit a package from the staging store",failed.Output);

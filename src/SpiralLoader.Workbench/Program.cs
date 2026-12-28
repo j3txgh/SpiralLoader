@@ -79,6 +79,17 @@ static partial class Workbench
         Require(result.Succeeded, string.Join("; ", result.Diagnostics.Select(d => d.Code + ": " + d.Message)));
         return result.Manifest!;
     }
+    static string CheckSourceFolder(string workspace,string folder)
+    {
+        folder=SafeDir(folder);
+        bool Outside(string parent,string child){
+            string relative=Path.GetRelativePath(parent,child);
+            return relative==".."||relative.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal)||Path.IsPathFullyQualified(relative);
+        }
+        Require(Outside(folder,workspace),"Package directory must not contain the workbench workspace.");
+        Require(Outside(Path.Combine(workspace,"staged"),folder),"Cannot admit a package from the staging store.");
+        return folder;
+    }
     static Package Inspect(string folder)
     {
         folder = SafeDir(folder); var manifest = Manifest(folder);
@@ -149,7 +160,7 @@ static partial class Workbench
         foreach(var id in mods.Keys)Visit(id);
         return errors.Distinct().ToArray();
     }
-    static Package RefreshPackage(Package old) { var candidate=Inspect(old.Folder); Require(candidate.Id==old.Id,"Package id changed; remove/add a new package."); return candidate; }
+    static Package RefreshPackage(string workspace,Package old) { var candidate=Inspect(CheckSourceFolder(workspace,old.Folder)); Require(candidate.Id==old.Id,"Package id changed; remove/add a new package."); return candidate; }
     static void Print(object obj)=>Console.WriteLine(JsonSerializer.Serialize(obj,Json));
     public static int Main(string[] args)
     {
@@ -211,7 +222,7 @@ static partial class Workbench
             Package[] next;
             if(cmd is "add" or "add-authored")
             {
-                var p=Inspect(cmd=="add-authored"?AuthoredPackPath(root,args[3]):args[3]);Require(!state.Current.Any(x=>x.Id==p.Id)&&state.Current.Length<128,"Duplicate mod id or package limit.");
+                var p=Inspect(CheckSourceFolder(root,cmd=="add-authored"?AuthoredPackPath(root,args[3]):args[3]));Require(!state.Current.Any(x=>x.Id==p.Id)&&state.Current.Length<128,"Duplicate mod id or package limit.");
                 Require(p.Id is not ("spiralloader" or "imlight" or "dotnet"),"Reserved mod id.");
                 next=state.Current.Append(p).ToArray();
             }
@@ -221,7 +232,7 @@ static partial class Workbench
                 next=cmd switch{
                     "enable"=>state.Current.Select(p=>p.Id==args[3]?p with{Enabled=true}:p).ToArray(),
                     "disable"=>state.Current.Select(p=>p.Id==args[3]?p with{Enabled=false}:p).ToArray(),
-                    "refresh"=>state.Current.Select(p=>p.Id==args[3]?RefreshPackage(p):p).ToArray(),
+                    "refresh"=>state.Current.Select(p=>p.Id==args[3]?RefreshPackage(root,p):p).ToArray(),
                     "remove"=>state.Current.Where(p=>p.Id!=args[3]).ToArray(),
                     _=>throw new InvalidOperationException("Unknown command.")};
             }

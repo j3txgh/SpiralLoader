@@ -149,10 +149,7 @@ static partial class Workbench
                 var packages=new List<StagedPackage>();long existing=StoreBytes(store);long bytes=existing;
                 foreach(var p in state.Current.Where(p=>p.Enabled))
                 {
-                    string relative=Path.GetRelativePath(p.Folder,workspace);
-                    Require(relative==".."||relative.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal)||Path.IsPathFullyQualified(relative),"Package directory must not contain the workbench workspace.");
-                    string relativeToStage=Path.GetRelativePath(store,p.Folder);
-                    Require(relativeToStage==".."||relativeToStage.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal)||Path.IsPathFullyQualified(relativeToStage),"Cannot admit a package from the staging store.");
+                    CheckSourceFolder(workspace,p.Folder);
                     string destination=CreateOwnedDir(mods,p.Id);
                     CopyPackage(p.Folder,destination,ref bytes);
                     Require(Digest(destination)==p.Sha256&&Digest(p.Folder)==p.Sha256,"Package changed during staging: "+p.Id);
