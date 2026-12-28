@@ -2,6 +2,10 @@
 using System.Reflection;
 using System.Text.Json;
 using SpiralLoader.Tests.Infrastructure;
+using SpiralLoader.Imlight;
+using SpiralLoader.Runtime;
+using SpiralLoader.Api.Commands;
+using SpiralLoader.Api.Events;
 
 namespace SpiralLoader.Tests;
 
@@ -39,6 +43,35 @@ public sealed class WorkbenchIntegrationTests
         using var first = await Work("stage", "first-mod");
         string revision = first.RootElement.GetProperty("revision").GetString()!;
         string mods = first.RootElement.GetProperty("modsDirectory").GetString()!;
+        using var loaderPlan = await Work("stage-config", "first-mod");
+        var plan = loaderPlan.RootElement.GetProperty("plan");
+        Assert.Equal(revision, plan.GetProperty("revision").GetString());
+        string dir = plan.GetProperty("baseDirectory").GetString()!;
+        Assert.Equal(Path.GetDirectoryName(mods), dir);
+        var settings = plan.GetProperty("settings").Deserialize<Dictionary<string,string>>()!;
+        Assert.Equal("false",settings["Enabled"]);
+        ModHost? StartAdapter() => ImlightModLoader.Start(new ImlightLoaderOptions {
+            BaseDirectory=dir, Settings=settings, IntegrationApiVersion="1.0.0", RegisterProcessExit=false,
+            Log=(_,_,_,_)=>{}, DeclareRegistries=host=>host.AddRegistry(CommonRegistries.Commands,ModCommandRouter.Validate),
+        });
+        Assert.Null(StartAdapter());
+        // Explicit opt-in only inside this isolated test, to prove that the real adapter
+        // consumes the exported configuration. The workbench never launches a mod.
+        settings["Enabled"]="true";
+        var adapter=StartAdapter();
+        Assert.NotNull(adapter);
+        try {
+            adapter.Events.Publish(new ServerStartedEvent(ImlightModLoader.HostName));
+            Assert.True(adapter.IsLoaded("hello-spiral"));
+            Assert.True(adapter.IsLoaded("hello-spiral-addon"));
+            var router=new ModCommandRouter(adapter.Registries.Get(CommonRegistries.Commands).Entries,adapter.Logger);
+            Assert.True(router.TryExecute("addon","workbench-test",callerIsOperator:true,out var reply));
+            Assert.Contains("Hello, addon user! Welcome to the Spiral.",reply);
+        } finally {
+            adapter.Shutdown();
+        }
+        settings["Enabled"]="false";
+        Assert.Null(StartAdapter());
         var host = await ProcessRunner.RunHostAsync(temp.Path, "--mods", mods, "--profile", "workbench-demo", "--run", "addon");
         Assert.True(host.ExitCode == 0, host.Output);
         Assert.Contains("Hello, addon user! Welcome to the Spiral.", host.Output);
@@ -53,6 +86,8 @@ public sealed class WorkbenchIntegrationTests
         using var rollback = await Work("stage-rollback", "first-mod");
         Assert.Equal(revision, rollback.RootElement.GetProperty("revision").GetString());
         Assert.Equal(mods, rollback.RootElement.GetProperty("modsDirectory").GetString());
+        using var restoredPlan = await Work("stage-config", "first-mod");
+        Assert.Equal(revision, restoredPlan.RootElement.GetProperty("plan").GetProperty("revision").GetString());
         host = await ProcessRunner.RunHostAsync(temp.Path, "--mods", mods, "--profile", "workbench-demo", "--run", "addon");
         Assert.True(host.ExitCode == 0, host.Output);
     }

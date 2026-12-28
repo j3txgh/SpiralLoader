@@ -153,7 +153,7 @@ static partial class Workbench
     {
         try
         {
-            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|enable|disable|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback <profile>");
+            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|enable|disable|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config <profile>");
             string root=Path.GetFullPath(args[0]), cmd=args[1];
             if(cmd=="init")
             {
@@ -180,7 +180,7 @@ static partial class Workbench
                 Write(path,new(1,[],[]));Print(new{profile=args[2],created=true});return 0;
             }
             var state=Read(path);
-            if(cmd is "stage" or "stage-status" or "stage-rollback"){Require(args.Length==3,"Staging takes one profile.");return StageCommand(root,args[2],cmd,state); }
+            if(cmd is "stage" or "stage-status" or "stage-rollback" or "stage-config"){Require(args.Length==3,"Staging takes one profile.");return StageCommand(root,args[2],cmd,state); }
             if(cmd=="show"){Require(args.Length==3,"show takes one profile");Print(state);return 0;}
             if(cmd=="rollback")
             {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using SpiralLoader.Imlight;
 
 namespace SpiralLoader.Workbench;
 
@@ -147,6 +148,29 @@ static partial class Workbench
             VerifyStage(root,previous);
             pointer=new StagePointer(1,previous,pointer.History[..^1]);
             WriteStageJson(pointerPath,pointer);
+        }
+        if(action=="stage-config")
+        {
+            var receipt=VerifyStage(root,pointer!.Current);
+            string baseDir=SafeDir(Path.Combine(root,receipt.Revision));
+            // This is an isolated candidate plan only, not a server configuration rewrite.
+            // Default to disabled even for nonempty packages; no automatic activation by the workbench.
+            var settings=new Dictionary<string,string>(StringComparer.Ordinal) {
+                ["Enabled"]="false", ["ModsDirectory"]="mods", ["DataDirectory"]="moddata",
+                ["ConfigDirectory"]="config", ["Profile"]=profile, ["FailurePolicy"]="Abort",
+                ["CompatibilityMode"]="Strict", ["DisabledMods"]="", ["LogLevel"]="Information",
+            };
+            var parsed=ImlightLoaderSettings.Parse(settings,out var warnings);
+            Require(warnings.Count==0&&!parsed.Enabled&&parsed.Profile==profile&&parsed.ModsDirectory=="mods"
+                &&parsed.DataDirectory=="moddata"&&parsed.ConfigDirectory=="config","Loader configuration contract changed.");
+            var plan=new {
+                schema=1, profile, revision=receipt.Revision, baseDirectory=baseDir, settings,
+                packages=receipt.Packages, scope="isolated loader plan only; disabled; not deployed or launched"
+            };
+            // The output contains no account, server endpoint, installation path or credentials.
+            string path=Path.Combine(baseDir,"loader-plan.json");
+            WriteStageJson(path,plan);
+            Print(new{planPath=path,plan});return 0;
         }
         var verified=VerifyStage(root,pointer!.Current);
         Print(new{profile,revision=pointer.Current,modsDirectory=Path.Combine(root,pointer.Current,"mods"),packages=verified.Packages,scope="verified local staged copy only; not activated"});

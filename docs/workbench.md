@@ -19,6 +19,7 @@ dotnet $wb $work enable first-mod standalone-mod
 dotnet $wb $work plan first-mod
 dotnet $wb $work stage first-mod
 dotnet $wb $work stage-status first-mod
+dotnet $wb $work stage-config first-mod
 dotnet $wb $work disable first-mod standalone-mod
 dotnet $wb $work stage first-mod
 dotnet $wb $work stage-rollback first-mod
@@ -34,3 +35,6 @@ For **reviewed first-party** mods only, the existing headless host can be pointe
 ## Scope
 
 This is an initial client-facing development workbench for the existing private-server ecosystem, not a replacement game client or a native client plugin API. Native WGC extension interfaces and connected gameplay remain unverified. BYOD; never connect to official game services; keep original installations unchanged. The original server mod loader and API remain separate build projects.
+
+
+The stage-config command exports a loader-plan.json for the verified staged revision, validated through the real ImlightLoaderSettings parser. Its settings are disabled by default and use relative mod/config/data paths inside that revision; no live server configuration is rewritten. The plan is suitable for a separately isolated, explicitly reviewed test environment. The workbench never starts that environment. Re-export after rollback to select the restored revision.
