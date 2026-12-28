@@ -56,7 +56,9 @@ public sealed class WorkbenchResourceAuthoringTests
         Assert.False(add.RootElement.GetProperty("current")[0].GetProperty("Enabled").GetBoolean());
         await Reject("add-authored","test-profile","my-pack");
         using var enable=await Run("enable","test-profile","my-pack");
+        using var noStage=await Run("stage-diff","test-profile");Assert.False(noStage.RootElement.GetProperty("hasStage").GetBoolean());
         using var stage=await Run("stage","test-profile");
+        using var same=await Run("stage-diff","test-profile");Assert.True(same.RootElement.GetProperty("matchesStage").GetBoolean());Assert.True(same.RootElement.GetProperty("sourceReady").GetBoolean());
         string first=stage.RootElement.GetProperty("revision").GetString()!;
         using var meta=await Run("read-authored","my-pack");
         Assert.Equal("0.1.0",meta.RootElement.GetProperty("version").GetString());
@@ -72,10 +74,13 @@ public sealed class WorkbenchResourceAuthoringTests
         Assert.Equal("my-pack",changedManifest.RootElement.GetProperty("id").GetString());
         Assert.Equal("assets",changedManifest.RootElement.GetProperty("assets")[0].GetProperty("source").GetString());
         File.WriteAllText(file,"second original revision");
+        using var drift=await Run("stage-diff","test-profile");Assert.False(drift.RootElement.GetProperty("sourceReady").GetBoolean());Assert.True(drift.RootElement.GetProperty("matchesStage").GetBoolean());
         await Reject("stage","test-profile");
         using var refreshed=await Run("refresh","test-profile","my-pack");
         Assert.False(refreshed.RootElement.GetProperty("current")[0].GetProperty("Enabled").GetBoolean());
+        using var disabled=await Run("stage-diff","test-profile");Assert.Equal("disabled-since-stage",disabled.RootElement.GetProperty("rows")[0].GetProperty("state").GetString());
         using var again=await Run("enable","test-profile","my-pack");
+        using var changedStage=await Run("stage-diff","test-profile");Assert.Equal("changed",changedStage.RootElement.GetProperty("rows")[0].GetProperty("state").GetString());Assert.False(changedStage.RootElement.GetProperty("matchesStage").GetBoolean());
         using var second=await Run("stage","test-profile");
         Assert.NotEqual(first,second.RootElement.GetProperty("revision").GetString());
         using var preview=await Run("stage-assets","test-profile");

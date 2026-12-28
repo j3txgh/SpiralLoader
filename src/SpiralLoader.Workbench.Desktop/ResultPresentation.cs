@@ -15,6 +15,12 @@ internal sealed record ResultPresentation(string Headline,string[] Rows)
     public static ResultPresentation From(JsonElement result)
     {
         var entries=Array(result,"entries");
+        if(Has(result,"matchesStage")){
+            var rows=Array(result,"rows");
+            string summary=Text(result,"hasStage")!="True"?"No staged copy yet.":Text(result,"matchesStage")=="True"?"Reviewed profile matches selected stage.":$"{Number(result,"changes")} package changes from selected stage.";
+            if(Text(result,"sourceReady")!="True")summary+=" Source review required.";
+            return new(summary,rows.Select(r=>$"{Text(r,"id")}: {Text(r,"state")} | {Text(r,"sourceStatus")} {Text(r,"detail")}").ToArray());
+        }
         if(Has(result,"stores")){
             var stores=Array(result,"stores");
             return new("Workspace storage: "+MiB(Long(result,"totalOwnedBytes"))+" retained.",stores.Select(x=>

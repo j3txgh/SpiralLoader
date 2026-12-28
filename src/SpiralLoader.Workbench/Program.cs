@@ -166,7 +166,7 @@ static partial class Workbench
     {
         try
         {
-            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|workspace-status|list-authored|package-authored <id>|verify-authored-package <id>|import-authored-package <absolute-zip>|read-authored <id>|edit-authored <id> <version> <name> <description> [expected-hash]|create-resource <id> <archive>|add-original-resource <id> <absolute-file> <entry>|inspect-wad <absolute-file> [search] [offset]|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|add-authored <profile> <id>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets|export-resources|verify-resources <profile>|inspect-original <profile> <target> <entry> [expected-revision]|match-wad <profile> <target> <absolute-file>|build-wad|verify-wad <profile> <target> [expected-revision]");
+            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|workspace-status|list-authored|package-authored <id>|verify-authored-package <id>|import-authored-package <absolute-zip>|read-authored <id>|edit-authored <id> <version> <name> <description> [expected-hash]|create-resource <id> <archive>|add-original-resource <id> <absolute-file> <entry>|inspect-wad <absolute-file> [search] [offset]|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|add-authored <profile> <id>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-diff|stage-rollback|stage-config|stage-assets|export-resources|verify-resources <profile>|inspect-original <profile> <target> <entry> [expected-revision]|match-wad <profile> <target> <absolute-file>|build-wad|verify-wad <profile> <target> [expected-revision]");
             string root=Path.GetFullPath(args[0]), cmd=args[1];
             if(cmd=="init")
             {
@@ -206,6 +206,7 @@ static partial class Workbench
             if(cmd=="inspect-original"){Require(args.Length is 5 or 6,"Select a profile and exact target/entry.");return InspectOriginalResource(root,args[2],args[3],args[4],args.Length==6?args[5]:null);}
             if(cmd=="match-wad"){Require(args.Length==5,"match-wad requires a profile, target and local archive.");return MatchWadTargets(root,args[2],args[3],args[4]);}
             if(cmd is "stage" or "stage-status" or "stage-rollback" or "stage-config" or "stage-assets" or "export-resources" or "verify-resources"){Require(args.Length==3,"Staging takes one profile.");return StageCommand(root,args[2],cmd,state); }
+            if(cmd=="stage-diff"){Require(args.Length==3,"Select one profile.");return CompareStage(root,args[2],state);}
             if(cmd=="show"){Require(args.Length==3,"show takes one profile");Print(state);return 0;}
             if(cmd=="rollback")
             {

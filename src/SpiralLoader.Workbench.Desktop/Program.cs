@@ -158,6 +158,7 @@ public sealed class MainWindow:Window
         stagePanel.Children.Add(Button("Workspace storage",()=>Action("Workspace storage",async()=>PresentResult(await Client.Run("workspace-status")))));
         stagePanel.Children.Add(Button("Stage copy",()=>ProfileAction("stage")));
         stagePanel.Children.Add(Button("Stage status",()=>ProfileAction("stage-status")));
+        stagePanel.Children.Add(Button("Compare profile and stage",()=>ProfileAction("stage-diff")));
         stagePanel.Children.Add(Button("Export loader plan",()=>ProfileAction("stage-config")));
         stagePanel.Children.Add(Button("Undo profile change",()=>ProfileAction("rollback")));
         stagePanel.Children.Add(Button("Restore prior stage",()=>ProfileAction("stage-rollback")));
@@ -437,6 +438,8 @@ public sealed class MainWindow:Window
         await ClickHeadless("Stage copy");
         using var staged=JsonDocument.Parse(details.Text??"");
         var rev=staged.RootElement.GetProperty("revision").GetString();
+        await ClickHeadless("Compare profile and stage");
+        using(var comparison=JsonDocument.Parse(details.Text??""))if(!comparison.RootElement.GetProperty("matchesStage").GetBoolean()||!comparison.RootElement.GetProperty("sourceReady").GetBoolean()||!resultHeadline.Text!.Contains("matches"))throw new IOException("Stage comparison failed.");
         await ClickHeadless("Workspace storage");
         using(var storage=JsonDocument.Parse(details.Text??""))if(storage.RootElement.GetProperty("totalOwnedBytes").GetInt64()<=0||!resultHeadline.Text!.Contains("Workspace storage"))throw new IOException("Workspace storage summary failed.");
         await ClickHeadless("Export loader plan");
