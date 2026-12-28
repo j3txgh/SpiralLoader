@@ -72,6 +72,24 @@ public sealed class WorkbenchResourceTests
             var same=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,"export-resources","preview"]);
             Assert.NotEqual(0,same.ExitCode);
             Assert.Equal(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(bundle))).ToLowerInvariant(),exported.RootElement.GetProperty("sha256").GetString());
+            using var verified=await Run(0,"verify-resources","preview");
+            Assert.True(verified.RootElement.GetProperty("valid").GetBoolean());
+            Assert.Equal(exported.RootElement.GetProperty("sha256").GetString(),verified.RootElement.GetProperty("sha256").GetString());
+            byte[] untouched=File.ReadAllBytes(bundle);
+            foreach(string defect in new[]{"payload","extra","missing","manifest","invalid-zip"}) {
+                File.WriteAllBytes(bundle,untouched);
+                if(defect=="invalid-zip") File.WriteAllBytes(bundle,[1,2,3]);
+                else using(var zip=ZipFile.Open(bundle,ZipArchiveMode.Update)) {
+                    if(defect=="extra") {using var w=zip.CreateEntry("extra.txt").Open();w.WriteByte(0);}
+                    else if(defect=="missing") zip.GetEntry("payload/000000")!.Delete();
+                    else {using var stream=zip.GetEntry(defect=="payload"?"payload/000000":"manifest.json")!.Open();stream.WriteByte(0);}
+                }
+                var rejected=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,"verify-resources","preview"]);
+                Assert.NotEqual(0,rejected.ExitCode); Assert.DoesNotContain("Unhandled exception",rejected.Output);
+            }
+            File.WriteAllBytes(bundle,untouched);
+            using var recovered=await Run(0,"verify-resources","preview");
+            Assert.True(recovered.RootElement.GetProperty("valid").GetBoolean());
         } else {
             var blocked=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,"export-resources","preview"]);
             Assert.NotEqual(0,blocked.ExitCode);

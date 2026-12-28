@@ -155,7 +155,7 @@ static partial class Workbench
     {
         try
         {
-            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|create-resource <id> <archive>|inspect-wad <absolute-file> [search] [offset]|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets|export-resources <profile>");
+            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|create-resource <id> <archive>|inspect-wad <absolute-file> [search] [offset]|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets|export-resources|verify-resources <profile>");
             string root=Path.GetFullPath(args[0]), cmd=args[1];
             if(cmd=="init")
             {
@@ -184,7 +184,7 @@ static partial class Workbench
                 Write(path,new(1,[],[]));Print(new{profile=args[2],created=true});return 0;
             }
             var state=Read(path);
-            if(cmd is "stage" or "stage-status" or "stage-rollback" or "stage-config" or "stage-assets" or "export-resources"){Require(args.Length==3,"Staging takes one profile.");return StageCommand(root,args[2],cmd,state); }
+            if(cmd is "stage" or "stage-status" or "stage-rollback" or "stage-config" or "stage-assets" or "export-resources" or "verify-resources"){Require(args.Length==3,"Staging takes one profile.");return StageCommand(root,args[2],cmd,state); }
             if(cmd=="show"){Require(args.Length==3,"show takes one profile");Print(state);return 0;}
             if(cmd=="rollback")
             {
@@ -218,7 +218,7 @@ static partial class Workbench
             var problems=Validate(next);Require(problems.Length==0,string.Join("; ",problems));
             Write(path,Change(state,next));Print(new{profile=args[2],updated=true,current=next});return 0;
         }
-        catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or JsonException or NotSupportedException or OverflowException)
+        catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or JsonException or NotSupportedException or OverflowException)
         {Console.Error.WriteLine(e.Message);return 1;}
     }
 }

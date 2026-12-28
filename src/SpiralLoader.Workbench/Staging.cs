@@ -151,6 +151,7 @@ static partial class Workbench
         }
         if(action=="stage-assets") return PreviewAssets(root,pointer!.Current,profile);
         if(action=="export-resources") return ExportResourceBundle(workspace,root,pointer!.Current,profile);
+        if(action=="verify-resources") return VerifyResourceBundle(root,pointer!.Current,profile);
         if(action=="stage-config")
         {
             var receipt=VerifyStage(root,pointer!.Current);

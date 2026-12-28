@@ -121,6 +121,7 @@ public sealed class MainWindow:Window
         sidebar.Children.Add(Button("Export loader plan",()=>ProfileAction("stage-config")));
         sidebar.Children.Add(Button("Preview resources",()=>ProfileAction("stage-assets")));
         sidebar.Children.Add(Button("Export client resources",()=>ProfileAction("export-resources")));
+        sidebar.Children.Add(Button("Verify resource export",()=>ProfileAction("verify-resources")));
         sidebar.Children.Add(Button("Undo profile change",()=>ProfileAction("rollback")));
         sidebar.Children.Add(Button("Restore prior stage",()=>ProfileAction("stage-rollback")));
         sidebar.Children.Add(new Separator());
@@ -254,6 +255,8 @@ public sealed class MainWindow:Window
         await ClickHeadless("Enable"); await ClickHeadless("Stage copy"); await ClickHeadless("Export client resources");
         using(var bundle=JsonDocument.Parse(details.Text??""))
             if(bundle.RootElement.GetProperty("resources").GetInt32()!=2||!File.Exists(bundle.RootElement.GetProperty("bundlePath").GetString())) throw new IOException("Client resource export failed.");
+        await ClickHeadless("Verify resource export");
+        using(var verified=JsonDocument.Parse(details.Text??"")) if(!verified.RootElement.GetProperty("valid").GetBoolean()) throw new IOException("Resource export was not verified.");
         if(archive!=null) {
             wadFile.Text=archive;wadSearch.Text=".dds";await ClickHeadless("Search archive");
             using(var firstPage=JsonDocument.Parse(details.Text??"")) if(firstPage.RootElement.GetProperty("entries").GetArrayLength()!=200) throw new IOException("Archive first page mismatch.");
