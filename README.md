@@ -6,6 +6,10 @@ SpiralLoader gives server mods a defined entry point and API, then connects that
 
 SpiralLoader is not affiliated with the upstream server project or any game publisher. It does not include or provide client files, game assets, extracted game data, or Imcodec's client-derived generator inputs.
 
+## AI-Assisted Development
+
+SpiralLoader is directed and maintained by a human, with substantial AI assistance from **various AI models** for implementation, debugging, testing, and documentation. AI assistance contributed substantially to the work; this project does not claim that every line was independently human-authored. Maintainers review and remain responsible for the project and its releases.
+
 ## What it provides
 
 - **Manifest-based mods.** A `spiralmod.json` manifest declares a mod's identity, entry point, assemblies, dependencies, compatibility pins, and asset declarations.
@@ -113,7 +117,3 @@ Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), read t
 SpiralLoader's original project code is offered under **AGPL-3.0-only** (`SPDX-License-Identifier: AGPL-3.0-only`); see [LICENSE](LICENSE). The Imlight patch series is based on [Revive101's Imlight](https://github.com/Revive101/Imlight) and retains its upstream copyright and license notices. Third-party dependencies retain their own licenses. No copyright ownership over third-party code is claimed here. See [third-party notices](THIRD-PARTY-NOTICES.md) for the licensing boundaries.
 
 Thanks to **Revive101** for Imlight and **ljste** for [Spiral Shuffle](https://github.com/ljste/spiral-shuffle), whose architecture and extension needs informed compatibility research. Spiral Shuffle remains an independent project; any future integration would be undertaken by its maintainer or another contributor, with no commitment implied.
-
-## AI-Assisted Development
-
-SpiralLoader is directed and maintained by a human, with substantial AI assistance from **various AI models** for implementation, debugging, testing, and documentation. AI assistance contributed substantially to the work; this project does not claim that every line was independently human-authored. Maintainers review and remain responsible for the project and its releases.
