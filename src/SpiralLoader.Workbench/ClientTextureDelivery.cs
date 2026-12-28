@@ -130,6 +130,24 @@ static partial class Workbench
         finally{if(File.Exists(temp))File.Delete(SafeFile(temp));}
     }
 
+    static int BuildOriginalPoi(string workspace,string id,string originalJson,string entry)
+    {
+        AuthoredPackPath(workspace,id);PortableResourceParts(entry);
+        Require(entry.EndsWith(".poi",StringComparison.Ordinal)&&Path.IsPathFullyQualified(originalJson),"Choose original local marker JSON and a new POI resource path.");
+        using var input=File.OpenRead(SafeFile(originalJson));
+        Require(input.Length is >0 and <=8*1024*1024,"Original POI source exceeds bounds.");
+        byte[] bytes=new byte[(int)input.Length];input.ReadExactly(bytes);Require(input.ReadByte()==-1,"Original source changed while reading.");
+        byte[] poi=OriginalPoiFile.Build(bytes);
+        string temp=Path.Combine(SafeDir(Path.Combine(workspace,"authored")),"original-poi-"+Guid.NewGuid().ToString("N")+".poi");
+        try
+        {
+            using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){output.Write(poi);output.Flush(true);}
+            return AddOriginalResource(workspace,id,temp,entry,new{format="original POI zone markers",sourceSha256=Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
+                scope="New passive original marker data only; no new goals or actual client/server behavior claimed."});
+        }
+        finally{if(File.Exists(temp))File.Delete(SafeFile(temp));}
+    }
+
     static int BuildOriginalBcd(string workspace,string id,string originalJson,string entry)
     {
         AuthoredPackPath(workspace,id);PortableResourceParts(entry);

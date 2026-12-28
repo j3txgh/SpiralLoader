@@ -417,3 +417,34 @@ command's triples to require the reviewed preflight receipt exactly; a
 mismatch fails before publishing any completed pack. This allows early validation without spending disk space on an
 incompatible pack. It does not substitute for output verification or a live
 client test.
+
+### Create original passive POI data for custom area assets
+
+Alongside original BCD geometry, `build-original-poi` authors new original
+zone and marker metadata without reading a base archive. Example (original
+synthetic IDs and zone labels, not existing game content):
+
+```json
+{"schema":1,"zones":["Original area"],"markers":[{"id":"42","zone":0,"templateId":"1001","position":[1,2,3]}]}
+```
+
+Supply decimal string IDs and zero-based zone indices. This deliberately
+creates passive marker records: no quest-helper reference, interactions,
+collection flags, teleporters, adjectives or mobs. The tool does not allocate
+actual game IDs or create server-side quests/objects.
+
+```text
+dotnet SpiralLoader.Workbench.dll <workspace> build-original-poi <pack-id> <absolute-original-markers.json> Maps/OriginalArea.poi
+```
+
+The new file is compatible with the original-only WAD export workflow and
+the existing bounded POI parser. A complete playable new area still needs
+actual client/server integration and native acceptance.
+
+Independent compatibility check: the previously pinned and separately
+compiled Imcodec.POI parser and writer verified an original-only WAD
+containing a 129-byte POI with two original zones and two passive markers,
+including the maximum unsigned 64-bit ID. All non-marker sections were
+empty, and the upstream writer reproduced the complete payload exactly
+(SHA-256 `f535979f5dca862a7ef4804ea3b757c067268152eef654ed24602bae97f52eea`).
+No existing game data was opened.
