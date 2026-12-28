@@ -56,6 +56,7 @@
   <ItemGroup>
     <!-- The same reflection code the SpiralLoader.ApiSurface tool uses, so tests and tool describe an API identically. -->
     <Compile Include="..\..\tools\SpiralLoader.ApiSurface\PublicApiSurface.cs" Link="Infrastructure\PublicApiSurface.cs" />
+    <Compile Include="..\..\src\SpiralLoader.Workbench.Desktop\OriginalDdsPixels.cs" Link="Infrastructure\OriginalDdsPixels.cs" />
   </ItemGroup>
 
   <ItemGroup>
