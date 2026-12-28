@@ -210,11 +210,13 @@ API, can use reflection, and can crash or corrupt the server. SpiralLoader valid
 *mistakes* (bad manifests, missing dependencies, exceptions in init or handlers); it is not a sandbox and does
 not defend against malicious mods. Only install mods you trust.
 
-## Data subsystems (designed for, not finished)
+## Data subsystems and client support boundary
 
 | Subsystem | Today | Plan |
 | --- | --- | --- |
-| Lua scripts, GUI layouts | Shipped as entries of `Root.wad` (`Scripts/…`, `GUI/…`), declared as `wad` assets | Overlay builder + client-process API (start script, route replies by job id) |
-| WAD archives | `AssetOverlayPlanner` merges declarations deterministically and reports conflicts | Write overlay archives with `Imcodec.Wad`, rewrite `LatestFileList.xml/.bin`, serve through Imlight's patch server |
+| Client layouts and resource declarations | Authoring and review of original data, plus existing server-side message API | Requires a supported, independently verified native client integration |
+| WAD archives | Verified original-only standalone WAD-format output, local directory metadata and conflict planning | No complete archive replacement or in-game asset delivery verified |
 | SpiralDB | `spiraldb` asset declarations validated and planned | Overlay JSON into `SpiralDB.Load()` |
 | Profiles | `Profile` scopes `DataDirectory` (`moddata/<profile>/<mod>`) | Per-profile enabled-mod sets, INI overlays, save isolation |
+
+See [client capability and compatibility evidence](client-compatibility.md) for the current support boundary and native acceptance criteria.

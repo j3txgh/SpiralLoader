@@ -35,6 +35,7 @@ The code is split into a dependency-free mod API, a host-agnostic runtime, an Ah
 - [Ahziael patch series and verification details](integration/ahziael/README.md)
 - [Historical upstream Imlight research](docs/audit.md)
 - [Development roadmap](docs/next-milestone.md)
+- [Client capability and native compatibility evidence](docs/client-compatibility.md)
 - [Historical Windows integration evidence](MILESTONE3_LOCAL_TEST_RESULTS.md)
 
 ## Supported environment and Ahziael revision

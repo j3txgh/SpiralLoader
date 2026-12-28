@@ -4,14 +4,14 @@ SpiralLoader is an Ahziael-first mod loader, public mod API and client-facing de
 
 ## Current milestone
 
-The full 1.2.0 server integration patch series has been rebased to current Ahziael QA, replayed exactly, and compiled locally against the existing matching generated dependencies. Its public modding API matches the prior baseline. The workbench can manage and stage trusted mod packages with rollback and export a disabled loader configuration plan. No complete connected gameplay session or native client extension is verified.
+The full 1.2.0 server integration patch series has been rebased to current Ahziael QA, replayed exactly, and compiled locally against the existing matching generated dependencies. Its public modding API matches the prior baseline. The workbench supports original data-only resource authoring, reversible edits, local portable pack ZIPs, verified staging, standalone original-only WAD-format output, directory-name matching/reference pinning, texture preview and bounded PNG-to-DDS conversion. It can export a disabled loader configuration plan. No complete connected gameplay session or native client extension is verified.
 
 ## Next milestones
 
 1. Demonstrate a real ordinary mod through an independently isolated, private Ahziael test environment using the existing original client.
 2. Stabilize Ahziael-specific extension APIs, packaging, diagnostics and version compatibility.
 3. Add documented game-system extension hooks for zones, NPCs, spells, combat and progression where source evidence supports them.
-4. Investigate supported client-facing interfaces and resource customization. Do not equate server-side hooks with arbitrary client execution.
+4. Investigate supported client-facing interfaces and original resource customization; use the [client capability evidence](client-compatibility.md) and obtain a documented authorized test route before making native compatibility claims.
 5. Add dataset overlays and asset conflict management, with explicit BYOD and rollback boundaries.
 6. Improve developer SDKs, example mods and AI-assisted review workflows.
 
