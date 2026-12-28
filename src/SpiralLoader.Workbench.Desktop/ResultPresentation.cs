@@ -67,6 +67,9 @@ internal sealed record ResultPresentation(string Headline,string[] Rows)
         if(Has(result,"packs")){
             var packs=Array(result,"packs");return new($"{packs.Length} authored packs found.",packs.Select(p=>$"{Text(p,"id")} | {(Text(p,"valid")=="True"?"Available":Text(p,"error"))}").ToArray());
         }
+        if(Has(result,"authoredResources")){
+            var resources=Array(result,"authoredResources");return new($"{resources.Length} original authored files | {MiB(Long(result,"bytes"))}.",resources.Select(e=>$"{Text(e,"entry")} | {Text(e,"bytes")} bytes | {Text(e,"sha256")}").ToArray());
+        }
         if(Has(result,"resourcePath"))return new("Original resource added. Review edits before staging the changed pack.",["Entry: "+Text(result,"entry"),Text(result,"resourcePath"),"SHA-256: "+Text(result,"sha256"),"Existing stages and profiles are unchanged."]);
         if(Has(result,"assetsFolder"))return new("Resource pack created. Add your own files, then add and enable the package.",[Text(result,"folder"),"Assets: "+Text(result,"assetsFolder"),"Target: "+Text(result,"archive")]);
         if(Has(result,"modsDirectory")){

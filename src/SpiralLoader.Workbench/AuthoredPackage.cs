@@ -9,7 +9,7 @@ static partial class Workbench
 {
     record AuthoredFile(string name,string path,long bytes,string sha256);
 
-    static AuthoredFile[] AuthoredFiles(string folder)
+    static AuthoredFile[] AuthoredFiles(string folder,bool requireResources=true)
     {
         var entries=new List<AuthoredFile>();
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -34,8 +34,18 @@ static partial class Workbench
             Require(input.Length==size,"Authored file changed while inspecting.");
             entries.Add(new(name,item,size,sha));
         }
-        Require(entries.Any(e=>e.name=="spiralmod.json")&&entries.Any(e=>e.name.StartsWith("assets/",StringComparison.Ordinal)),"Add original resources before packaging.");
+        Require(entries.Any(e=>e.name=="spiralmod.json")&&(!requireResources||entries.Any(e=>e.name.StartsWith("assets/",StringComparison.Ordinal))),"Add original resources before packaging.");
         return entries.OrderBy(e=>e.name,StringComparer.Ordinal).ToArray();
+    }
+
+    static int ListAuthoredResources(string workspace,string id)
+    {
+        string folder=AuthoredPackPath(workspace,id);var pack=Inspect(folder);
+        var assets=AuthoredFiles(folder,requireResources:false).Where(e=>e.name.StartsWith("assets/",StringComparison.Ordinal))
+            .Select(e=>new{entry=e.name[7..],e.bytes,e.sha256}).ToArray();
+        Require(Inspect(folder).Sha256==pack.Sha256,"Authored pack changed during inspection.");
+        Print(new{id,version=pack.Version,folder,packageSha256=pack.Sha256,authoredResources=assets,bytes=assets.Sum(a=>a.bytes),
+            scope="Original authored resource inventory only; profile, stage and game unchanged."});return 0;
     }
 
     static (long bytes,string sha256) VerifyAuthoredZip(string path,AuthoredFile[] entries)

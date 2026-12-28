@@ -25,8 +25,10 @@ public sealed class WorkbenchAuthoredPackageTests
         }
         using var init=await Run("init");using var pack=await Run("create-resource","my-pack","Original/Example.wad");
         string folder=pack.RootElement.GetProperty("folder").GetString()!,assets=pack.RootElement.GetProperty("assetsFolder").GetString()!;
+        using var empty=await Run("list-authored-resources","my-pack");Assert.Empty(empty.RootElement.GetProperty("authoredResources").EnumerateArray());
         await Reject("package-authored","my-pack");
         File.WriteAllText(Path.Combine(assets,"original.txt"),"Original authored example.");
+        using var list=await Run("list-authored-resources","my-pack");Assert.Equal("original.txt",list.RootElement.GetProperty("authoredResources")[0].GetProperty("entry").GetString());
         File.WriteAllBytes(Path.Combine(assets,"not-a-resource.dll"),[1,2,3]);
         await Reject("package-authored","my-pack");File.Delete(Path.Combine(assets,"not-a-resource.dll"));
         File.WriteAllText(Path.Combine(folder,"unrelated.txt"),"Excluded unrelated file.");

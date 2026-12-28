@@ -182,6 +182,7 @@ public sealed class MainWindow:Window
         var filesPanel=Section("Original files","Use your own or licensed data; existing files are never overwritten.");
         filesPanel.Children.Add(activeAuthorPack);
         filesPanel.Children.Add(Button("Choose pack",()=>{taskPages.SelectedIndex=1;return Task.CompletedTask;}));
+        filesPanel.Children.Add(Button("List original files",()=>Action("List original files",async()=>PresentResult(await Client.Run("list-authored-resources",resourceId.Text??"")))));
 
 
         filesPanel.Children.Add(originalFile);
@@ -501,6 +502,8 @@ public sealed class MainWindow:Window
             if(imported.RootElement.GetProperty("resourcePath").GetString()!=Path.Combine(authoredFolder,"assets","original.txt")||
                 !resultHeadline.Text!.Contains("Original resource added"))throw new IOException("Original resource import failed.");
         }
+        await ClickHeadless("List original files");
+        using(var inventory=JsonDocument.Parse(details.Text??""))if(inventory.RootElement.GetProperty("authoredResources").GetArrayLength()!=1||!resultHeadline.Text!.Contains("original authored"))throw new IOException("Authored resource inventory failed.");
         await ClickHeadless("Find authored packs");
         if(!(authoredPacks.ItemsSource as string[]??[]).Contains("my-resources"))throw new IOException("Authored pack inventory failed.");
         authoredPacks.SelectedItem="my-resources";await ClickHeadless("Add pack to profile");
