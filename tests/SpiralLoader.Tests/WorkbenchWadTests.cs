@@ -96,5 +96,18 @@ public sealed class WorkbenchWadTests
         var directory=result.RootElement.GetProperty("archive");
         byte[] all=File.ReadAllBytes(archive);int header=directory.GetProperty("headerBytes").GetInt32();
         Assert.Equal(Convert.ToHexString(SHA256.HashData(all.AsSpan(0,header))).ToLowerInvariant(),directory.GetProperty("headerSha256").GetString());
+        if(!caseMismatch){
+            string revision=stage.RootElement.GetProperty("revision").GetString()!;
+            using var pin=await Run(0,"record-wad-reference","demo","GameData/Root.wad",archive,revision);
+            using var verified=await Run(0,"verify-wad-reference","demo","GameData/Root.wad",archive,revision);
+            Assert.True(verified.RootElement.GetProperty("valid").GetBoolean());
+            byte[] payloadOnly=(byte[])all.Clone();payloadOnly[^1]^=1;File.WriteAllBytes(archive,payloadOnly);
+            using var sameHeader=await Run(0,"verify-wad-reference","demo","GameData/Root.wad",archive,revision);
+            Assert.True(sameHeader.RootElement.GetProperty("valid").GetBoolean()); // Metadata check intentionally does not validate payloads.
+            byte[] changedDirectory=(byte[])all.Clone();changedDirectory[26]^=1;File.WriteAllBytes(archive,changedDirectory);
+            using var drift=await Run(1,"verify-wad-reference","demo","GameData/Root.wad",archive,revision);
+            Assert.False(drift.RootElement.GetProperty("valid").GetBoolean());
+            File.WriteAllBytes(archive,all);
+        }
     }
 }

@@ -32,6 +32,14 @@ internal sealed record ResultPresentation(string Headline,string[] Rows)
             var rows=errors.Select(e=>e.ToString()).Concat(enabled.Select(e=>$"Enabled: {Text(e,"Id")} | {Text(e,"Version")}")).ToArray();
             return new(Text(result,"valid")=="True"?$"Plan valid: {enabled.Length} enabled packages.":$"Plan blocked: {errors.Length} validation issues.",rows);
         }
+        if(Has(result,"referencePath")){
+            var prior=result.GetProperty("reference");
+            bool recorded=Has(result,"recorded");string headline=recorded?"Archive directory reference recorded.":Text(result,"valid")=="True"?"Archive directory matches recorded reference.":"Archive directory differs from recorded reference.";
+            var rows=new List<string>{"Target: "+Text(result,"target"),"Reference SHA-256: "+Text(prior,"headerSha256")};
+            if(Has(result,"current"))rows.Add("Current SHA-256: "+Text(result.GetProperty("current"),"headerSha256"));
+            rows.Add("Archive payloads were not inspected.");
+            return new(headline,rows.ToArray());
+        }
         if(Has(result,"exactReplacements")) {
             int exact=Number(result,"exactReplacements"),added=Number(result,"newEntries"),blocked=entries.Length-exact-added;
             return new($"{exact} exact replacements | {added} new names | {blocked} blocked. Metadata only.",entries.Select(e=>$"{Text(e,"status")}  |  {Text(e,"entryPath")}  |  {Text(e,"modId")}").ToArray());

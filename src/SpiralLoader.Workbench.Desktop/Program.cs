@@ -234,6 +234,8 @@ public sealed class MainWindow:Window
             }
             var result=await Client.Run("match-wad",profile,target,wadFile.Text??"");PresentResult(result);
         })));
+        archivePanel.Children.Add(Button("Record archive directory",()=>WadReferenceAction(false)));
+        archivePanel.Children.Add(Button("Verify archive directory",()=>WadReferenceAction(true)));
         taskPages.ItemsSource=new[]{Page("Stage",stagePanel),Page("Packs",packPanel),Page("Files",filesPanel),Page("WAD",archivePanel)};
         taskPages.SelectedIndex=0;AutomationProperties.SetName(taskPages,"Workbench tasks");
         work.Children.Add(Card(taskPages));
@@ -372,6 +374,13 @@ public sealed class MainWindow:Window
         if(targets.Length==1)stagedWadTargets.SelectedItem=targets[0];
         wadTargetWorkspace=workspace.Text;wadTargetProfile=profile;wadTargetRevision=result.GetProperty("revision").GetString();RefreshStagedEntries();
     });
+    async Task WadReferenceAction(bool verify)=>await Action(verify?"Verify archive directory":"Record archive directory",async()=>{
+        if(CurrentProfile is not string profile||stagedWadTargets.SelectedItem is not string target||
+            wadTargetWorkspace!=workspace.Text||wadTargetProfile!=profile||wadTargetRevision==null)
+            throw new InvalidOperationException("Load staged archive targets and select one first.");
+        var result=await Client.Run(verify?"verify-wad-reference":"record-wad-reference",profile,target,wadFile.Text??"",wadTargetRevision);
+        PresentResult(result);
+    });
     async Task OriginalWadAction(bool verify)=>await Action(verify?"Verify original test WAD":"Build original test WAD",async()=>{
         if(CurrentProfile is not string profile||stagedWadTargets.SelectedItem is not string target||
             wadTargetWorkspace!=workspace.Text||wadTargetProfile!=profile)
@@ -506,6 +515,8 @@ public sealed class MainWindow:Window
             using(var lastPage=JsonDocument.Parse(details.Text??"")) if(lastPage.RootElement.GetProperty("entries").GetArrayLength()!=1) throw new IOException("Archive last page mismatch.");
             await ClickHeadless("Check staged targets");
             using(var matched=JsonDocument.Parse(details.Text??"")) if(!matched.RootElement.GetProperty("valid").GetBoolean()||matched.RootElement.GetProperty("newEntries").GetInt32()!=2||!resultHeadline.Text!.Contains("2 new names",StringComparison.Ordinal)) throw new IOException("Target matching result mismatch.");
+            await ClickHeadless("Record archive directory");await ClickHeadless("Verify archive directory");
+            using(var reference=JsonDocument.Parse(details.Text??""))if(!reference.RootElement.GetProperty("valid").GetBoolean()||!resultHeadline.Text!.Contains("directory matches"))throw new IOException("Archive directory reference verification failed.");
         }
         // Metadata changes and file additions preserve the reviewed stage.
         metadataEditor.IsExpanded=true;await ClickHeadless("Load pack details");
