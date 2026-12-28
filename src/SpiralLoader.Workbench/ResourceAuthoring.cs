@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using SpiralLoader.Runtime.Manifest;
 using SpiralLoader.Api.Manifest;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Security.Cryptography;
 
 namespace SpiralLoader.Workbench;
 
@@ -131,5 +134,41 @@ static partial class Workbench
             }
         }).ToArray();
         Print(new{packs,scope="Authored manifest inventory only; package bytes are verified on admission."});return 0;
+    }
+    static int ReadAuthoredMetadata(string workspace,string id)
+    {
+        var folder=AuthoredPackPath(workspace,id);
+        var m=Manifest(folder);
+        Print(new{id=m.Id,name=m.Name,description=m.Description,version=m.Version.ToString(),target=m.Assets[0].Target,folder,
+            scope="Local authored manifest metadata; no stage or profile changed."});return 0;
+    }
+
+    static int EditAuthoredMetadata(string workspace,string id,string version,string name,string description)
+    {
+        string folder=AuthoredPackPath(workspace,id);
+        Require(name.Trim().Length is >0 and <=128&&!name.Any(char.IsControl),"Display name must be 1-128 printable characters.");
+        Require(description.Length<=2048&&!description.Any(c=>char.IsControl(c)&&c is not ('\n' or '\r' or '\t')),"Description exceeds metadata limits.");
+        Require(SpiralLoader.Api.Versioning.SemanticVersion.TryParse(version,out var parsed)&&version==parsed.ToString(),"Enter a valid semantic version (for example 0.2.0).");
+        string path=SafeFile(Path.Combine(folder,"spiralmod.json"));
+        byte[] original=File.ReadAllBytes(path);
+        var node=JsonNode.Parse(original,documentOptions:new JsonDocumentOptions{AllowTrailingCommas=true,CommentHandling=JsonCommentHandling.Skip,MaxDepth=32}) as JsonObject;
+        Require(node!=null,"Invalid authored manifest.");
+        node!["name"]=name.Trim();node["description"]=description;node["version"]=version;
+        byte[] updated=JsonSerializer.SerializeToUtf8Bytes(node,Json);
+        Require(updated.Length<=1048576,"Manifest exceeds size limit.");
+        var validation=ManifestParser.Parse(System.Text.Encoding.UTF8.GetString(updated));
+        Require(validation.Succeeded&&validation.Manifest!.Id==id,"Updated metadata did not validate.");
+        string temporary=Path.Combine(SafeDir(Path.Combine(workspace,"authored")),"metadata-"+Guid.NewGuid().ToString("N")+".tmp");
+        try{
+            using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None)){output.Write(updated);output.Flush(true);}
+            Require(File.ReadAllBytes(SafeFile(temporary)).AsSpan().SequenceEqual(updated),"Metadata write verification failed.");
+            Require(File.ReadAllBytes(SafeFile(path)).AsSpan().SequenceEqual(original),"Manifest changed; reopen before saving.");
+            File.Move(temporary,path,overwrite:true);
+        } finally {
+            if(File.Exists(temporary))File.Delete(SafeFile(temporary));
+        }
+        var m=Manifest(folder);Require(m.Name==name.Trim()&&m.Version.ToString()==version&&m.Description==description,"Saved manifest did not match metadata.");
+        Print(new{edited=true,id,name=m.Name,description=m.Description,version=m.Version.ToString(),target=m.Assets[0].Target,folder,
+            sha256=Convert.ToHexString(SHA256.HashData(updated)).ToLowerInvariant(),scope="Authored manifest only; existing staged copies and profiles unchanged.",next="Review edits before enabling this revision."});return 0;
     }
 }

@@ -58,6 +58,18 @@ public sealed class WorkbenchResourceAuthoringTests
         using var enable=await Run("enable","test-profile","my-pack");
         using var stage=await Run("stage","test-profile");
         string first=stage.RootElement.GetProperty("revision").GetString()!;
+        using var meta=await Run("read-authored","my-pack");
+        Assert.Equal("0.1.0",meta.RootElement.GetProperty("version").GetString());
+        await Reject("edit-authored","my-pack","invalid","Original pack","Description");
+        Assert.Equal(originalManifest,File.ReadAllBytes(Path.Combine(folder,"spiralmod.json")));
+        using var edited=await Run("edit-authored","my-pack","0.2.0","My Original Pack","Updated original resources.");
+        Assert.Equal("My Original Pack",edited.RootElement.GetProperty("name").GetString());
+        using var changed=await Run("read-authored","my-pack");
+        Assert.Equal("0.2.0",changed.RootElement.GetProperty("version").GetString());
+        Assert.Equal("GameData/Root.wad",changed.RootElement.GetProperty("target").GetString());
+        using var changedManifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder,"spiralmod.json")));
+        Assert.Equal("my-pack",changedManifest.RootElement.GetProperty("id").GetString());
+        Assert.Equal("assets",changedManifest.RootElement.GetProperty("assets")[0].GetProperty("source").GetString());
         File.WriteAllText(file,"second original revision");
         await Reject("stage","test-profile");
         using var refreshed=await Run("refresh","test-profile","my-pack");
@@ -74,5 +86,6 @@ public sealed class WorkbenchResourceAuthoringTests
         string modDir=restored.RootElement.GetProperty("modsDirectory").GetString()!;
         Assert.Equal("first original revision",File.ReadAllText(Path.Combine(modDir,"my-pack","assets","nested","original.txt")));
         Assert.Equal("second original revision",File.ReadAllText(file));
+        Assert.Equal(originalManifest,File.ReadAllBytes(Path.Combine(modDir,"my-pack","spiralmod.json")));
     }
 }
