@@ -16,6 +16,9 @@ using Avalonia.Themes.Fluent;
 using System.Text.Json;
 using System.Security.Cryptography;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 
 namespace SpiralLoader.Workbench.Desktop;
 
@@ -34,7 +37,8 @@ internal static class Program
                 if(workflow+2>=args.Length) throw new ArgumentException("Headless workflow requires a new local workspace and first-party package directory.");
                 int archive=Array.IndexOf(args,"--archive");
                 int preview=Array.IndexOf(args,"--preview-resource");
-                var demo=window.RunHeadlessWorkflow(args[workflow+1],args[workflow+2],archive>=0&&archive+1<args.Length?args[archive+1]:null,preview>=0&&preview+1<args.Length?args[preview+1]:null);
+                int dds=Array.IndexOf(args,"--preview-dds");
+                var demo=window.RunHeadlessWorkflow(args[workflow+1],args[workflow+2],archive>=0&&archive+1<args.Length?args[archive+1]:null,preview>=0&&preview+1<args.Length?args[preview+1]:null,dds>=0&&dds+1<args.Length?args[dds+1]:null);
                 var until=DateTime.UtcNow.AddMinutes(3);
                 while(!demo.IsCompleted&&DateTime.UtcNow<until) {
                     Dispatcher.UIThread.RunJobs();
@@ -317,16 +321,47 @@ public sealed class MainWindow:Window
         texturePreview.Source=null;texturePreview.IsVisible=false;texturePreviewNote.IsVisible=false;
         previewBitmap?.Dispose();previewBitmap=null;
     }
+    static Bitmap DecodeOriginalDds(byte[] data,int width,int height)
+    {
+        uint Read(int offset)=>BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset));
+        if(data.Length<128||!data.AsSpan(0,4).SequenceEqual("DDS "u8)||Read(4)!=124||Read(76)!=32)
+            throw new InvalidDataException("Invalid DDS header.");
+        uint pixelFlags=Read(80),fourcc=Read(84),bitCount=Read(88);
+        if((pixelFlags&0x40)==0||(pixelFlags&0x4)!=0||fourcc!=0||bitCount!=32)
+            throw new NotSupportedException("Only uncompressed 32-bit RGB/RGBA DDS preview is supported.");
+        static int Channel(uint mask)=>mask switch{0xff=>0,0xff00=>1,0xff0000=>2,0xff000000=>3,_=>-1};
+        int r=Channel(Read(92)),g=Channel(Read(96)),b=Channel(Read(100)),a=Channel(Read(104));
+        if(r<0||g<0||b<0||r==g||r==b||g==b||(Read(104)!=0&&(a<0||a==r||a==g||a==b)))
+            throw new NotSupportedException("Unsupported DDS channel masks.");
+        if(Read(16)!=width||Read(12)!=height)throw new InvalidDataException("DDS dimensions do not match metadata.");
+        long rowBytes=(long)width*4,pitch=(Read(8)&8)!=0?Read(20):rowBytes;
+        if(pitch<rowBytes||pitch>rowBytes+4096||128+pitch*height>data.Length)
+            throw new InvalidDataException("DDS pixel rows are incomplete or invalid.");
+        var bitmap=new WriteableBitmap(new PixelSize(width,height),new Vector(96,96),PixelFormat.Bgra8888,AlphaFormat.Unpremul);
+        try{
+            using var fb=bitmap.Lock();
+            byte[] row=new byte[width*4];
+            for(int y=0;y<height;y++){
+                int from=checked((int)(128+pitch*y));
+                for(int x=0;x<width;x++){
+                    int i=x*4,src=from+i;row[i]=data[src+b];row[i+1]=data[src+g];row[i+2]=data[src+r];row[i+3]=a>=0?data[src+a]:(byte)255;
+                }
+                Marshal.Copy(row,0,IntPtr.Add(fb.Address,y*fb.RowBytes),row.Length);
+            }
+            return bitmap;
+        }catch{bitmap.Dispose();throw;}
+    }
     void ShowOriginalTexturePreview(JsonElement result)
     {
         ClearTexturePreview();
-        if(!result.TryGetProperty("texture",out var texture)||texture.GetProperty("format").GetString()!="PNG"||
-            texture.GetProperty("headerStatus").GetString()!="header-valid")return;
+        if(!result.TryGetProperty("texture",out var texture)||texture.GetProperty("headerStatus").GetString()!="header-valid")return;
+        string? format=texture.GetProperty("format").GetString();
+        if(format is not ("PNG" or "DDS"))return;
         texturePreviewNote.IsVisible=true;
         try{
             int width=texture.GetProperty("width").GetInt32(),height=texture.GetProperty("height").GetInt32();
             long size=result.GetProperty("bytes").GetInt64();
-            if(width>2048||height>2048||size>8*1024*1024){texturePreviewNote.Text="PNG is too large for the bounded original-file preview.";return;}
+            if(width>2048||height>2048||size>8*1024*1024){texturePreviewNote.Text="Texture is too large for the bounded original-file preview.";return;}
             string file=Path.GetFullPath(result.GetProperty("originalPath").GetString()!);
             string stage=Path.GetFullPath(Path.Combine(workspace.Text??"","staged",result.GetProperty("profile").GetString()!,result.GetProperty("revision").GetString()!,"mods"));
             string relative=Path.GetRelativePath(stage,file);
@@ -344,12 +379,12 @@ public sealed class MainWindow:Window
             string sha=Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
             if(sha!=result.GetProperty("sha256").GetString())throw new IOException("Preview file hash changed.");
             using var data=new MemoryStream(bytes,false);
-            var bitmap=new Bitmap(data);
+            var bitmap=format=="DDS"?DecodeOriginalDds(bytes,width,height):new Bitmap(data);
             if(bitmap.PixelSize.Width!=width||bitmap.PixelSize.Height!=height){bitmap.Dispose();throw new IOException("Decoded image dimensions differ from the verified header.");}
             previewBitmap=bitmap;texturePreview.Source=bitmap;texturePreview.IsVisible=true;
-            texturePreviewNote.Text=$"Original staged PNG preview: {width} x {height}. Not a native game render.";
-        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException){
-            texturePreviewNote.Text="Original PNG preview unavailable: "+e.Message;
+            texturePreviewNote.Text=$"Original staged {format} preview: {width} x {height}. Not a native game render.";
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException or InvalidDataException or OverflowException){
+            texturePreviewNote.Text="Original texture preview unavailable: "+e.Message;
         }
     }
     async Task BrowseWorkspace() {
@@ -546,7 +581,7 @@ public sealed class MainWindow:Window
         taskPages.SelectedItem=page;Dispatcher.UIThread.RunJobs();Measure(new Size(Width,Height));Arrange(new Rect(0,0,Width,Height));
         if(taskPages.SelectedItem!=page)throw new IOException("Task page selection failed.");
     }
-    internal async Task RunHeadlessWorkflow(string path,string package,string? archive,string? previewResource) {
+    internal async Task RunHeadlessWorkflow(string path,string package,string? archive,string? previewResource,string? previewDds) {
         workspace.Text=path;
         await ClickHeadless("Initialize");
         profileName.Text="demo-profile"; await ClickHeadless("Create profile");
@@ -676,12 +711,17 @@ public sealed class MainWindow:Window
         }
         if(previewResource!=null){
             originalFile.Text=previewResource;originalEntry.Text="preview.png";await ClickHeadless("Add original resource");
+            if(previewDds!=null){originalFile.Text=previewDds;originalEntry.Text="preview.dds";await ClickHeadless("Add original resource");}
             profileName.Text="preview-profile";await ClickHeadless("Create profile");await ClickHeadless("Add pack to profile");
             mods.SelectedItem=(mods.ItemsSource as PackageRow[])?.Single(row=>row.Id=="my-resources");
             await ClickHeadless("Enable");await ClickHeadless("Stage copy");await ClickHeadless("Load staged archive targets");
             stagedEntryFilter.Text="preview.png";RefreshStagedEntries();await ClickHeadless("Inspect original resource");
             if(previewBitmap==null||previewBitmap.PixelSize.Width!=2||previewBitmap.PixelSize.Height!=1||!texturePreview.IsVisible)
                 throw new IOException("Verified original PNG preview failed.");
+            if(previewDds!=null){stagedEntryFilter.Text="preview.dds";RefreshStagedEntries();await ClickHeadless("Inspect original resource");
+                if(previewBitmap is not WriteableBitmap ddsBitmap||ddsBitmap.PixelSize.Width!=2||ddsBitmap.PixelSize.Height!=2||!texturePreview.IsVisible)throw new IOException("Verified original DDS preview failed.");
+                using var lockPixels=ddsBitmap.Lock();byte[] firstRow=new byte[8];Marshal.Copy(lockPixels.Address,firstRow,0,firstRow.Length);
+                if(!firstRow.SequenceEqual(new byte[]{10,20,230,255,200,70,10,255}))throw new IOException("Decoded DDS channel values differ from the original fixture.");}
         }
         Console.WriteLine("Workbench desktop buttons, actual bundled CLI, stage plan, disable and rollback passed headlessly.");
     }

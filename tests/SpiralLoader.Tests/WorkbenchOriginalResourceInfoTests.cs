@@ -30,13 +30,13 @@ public sealed class WorkbenchOriginalResourceInfoTests
         using(var z=new ZLibStream(compressed,CompressionLevel.SmallestSize,true))z.Write(new byte[]{0,20,30,40,255,220,100,30,255});
         Chunk("IDAT"u8,compressed.ToArray());Chunk("IEND"u8,[]);return stream.ToArray();
     }
-    static byte[] MakeDds()
+    internal static byte[] MakeDds()
     {
         byte[] bytes=new byte[144];"DDS "u8.CopyTo(bytes);
         void Set(int offset,uint value)=>BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset),value);
         Set(4,124);Set(8,0x100f);Set(12,2);Set(16,2);Set(20,8);Set(28,1);Set(76,32);Set(80,0x41);
         Set(88,32);Set(92,0x00ff0000);Set(96,0x0000ff00);Set(100,0x000000ff);Set(104,0xff000000);Set(108,0x1000);
-        bytes.AsSpan(128).Fill(0x42);return bytes;
+        new byte[]{10,20,230,255,200,70,10,255,50,180,80,255,180,20,120,255}.CopyTo(bytes,128);return bytes;
     }
     [Fact]
     public async Task InspectOwnStagedTextureHeadersWithoutReadingGameArchives()
