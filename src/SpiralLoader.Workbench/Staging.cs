@@ -33,9 +33,31 @@ static partial class Workbench
         SafeDir(Path.GetDirectoryName(path)!);
         if(File.Exists(path))SafeFile(path);
         string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
-        using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-        {JsonSerializer.Serialize(file,value,Json);file.Flush(true);}
-        File.Move(temp,path,true);
+        try {
+            using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {JsonSerializer.Serialize(file,value,Json);file.Flush(true);}
+            File.Move(temp,path,true);
+        } finally {
+            if(File.Exists(temp))File.Delete(SafeFile(temp));
+        }
+    }
+
+    static void RemoveUnpublishedStage(string root,string revision)
+    {
+        Require(RevisionId.IsMatch(revision),"Invalid temporary staging revision.");
+        root=SafeDir(root);string path=Path.Combine(root,revision);
+        if(!Directory.Exists(path))return;
+        string full=SafeDir(path);
+        Require(Path.GetDirectoryName(full)==root&&Path.GetFileName(full)==revision,"Unexpected temporary staging path.");
+        // If the pointer cannot be trusted, leave the files intact for explicit inspection.
+        var pointer=ReadPointer(root);
+        Require(pointer==null||pointer.Current!=revision&&!pointer.History.Contains(revision),"Refusing to remove a referenced stage.");
+        var pending=new Stack<string>();pending.Push(full);
+        while(pending.Count>0)foreach(string child in Directory.EnumerateFileSystemEntries(SafeDir(pending.Pop()))){
+            var attr=File.GetAttributes(child);Require((attr&FileAttributes.ReparsePoint)==0,"Unexpected link in unpublished stage.");
+            if((attr&FileAttributes.Directory)!=0)pending.Push(child);
+        }
+        Directory.Delete(full,recursive:true);
     }
     static void CopyPackage(string source,string dest,ref long total)
     {
@@ -118,27 +140,37 @@ static partial class Workbench
         {
             var errors=Validate(state.Current);Require(errors.Length==0,string.Join("; ",errors));
             if(pointer!=null) VerifyStage(root,pointer.Current);
-            string revision=Guid.NewGuid().ToString("N");
-            string dir=CreateOwnedDir(root,revision);
-            string mods=CreateOwnedDir(dir,"mods");
-            var packages=new List<StagedPackage>();long existing=StoreBytes(store);long bytes=existing;
-            foreach(var p in state.Current.Where(p=>p.Enabled))
-            {
-                string relative=Path.GetRelativePath(p.Folder,workspace);
-                Require(relative==".."||relative.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal)||Path.IsPathFullyQualified(relative),"Package directory must not contain the workbench workspace.");
-                string relativeToStage=Path.GetRelativePath(root,p.Folder);
-                Require(relativeToStage==".."||relativeToStage.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal)||Path.IsPathFullyQualified(relativeToStage),"Cannot admit a package from the staging store.");
-                string destination=CreateOwnedDir(mods,p.Id);
-                CopyPackage(p.Folder,destination,ref bytes);
-                Require(Digest(destination)==p.Sha256&&Digest(p.Folder)==p.Sha256,"Package changed during staging: "+p.Id);
-                packages.Add(new(p.Id,p.Version,p.Sha256));
+            string revision=Guid.NewGuid().ToString("N");bool published=false;
+            string newPath=Path.Combine(root,revision);
+            Require(!Directory.Exists(newPath)&&!File.Exists(newPath),"Staging revision already exists.");
+            try{
+                string dir=CreateOwnedDir(root,revision);
+                string mods=CreateOwnedDir(dir,"mods");
+                var packages=new List<StagedPackage>();long existing=StoreBytes(store);long bytes=existing;
+                foreach(var p in state.Current.Where(p=>p.Enabled))
+                {
+                    string relative=Path.GetRelativePath(p.Folder,workspace);
+                    Require(relative==".."||relative.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal)||Path.IsPathFullyQualified(relative),"Package directory must not contain the workbench workspace.");
+                    string relativeToStage=Path.GetRelativePath(store,p.Folder);
+                    Require(relativeToStage==".."||relativeToStage.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal)||Path.IsPathFullyQualified(relativeToStage),"Cannot admit a package from the staging store.");
+                    string destination=CreateOwnedDir(mods,p.Id);
+                    CopyPackage(p.Folder,destination,ref bytes);
+                    Require(Digest(destination)==p.Sha256&&Digest(p.Folder)==p.Sha256,"Package changed during staging: "+p.Id);
+                    packages.Add(new(p.Id,p.Version,p.Sha256));
+                }
+                var receipt=new StageReceipt(1,revision,packages.ToArray());
+                WriteStageJson(Path.Combine(dir,"receipt.json"),receipt);
+                VerifyStage(root,revision);
+                var history=pointer==null?Array.Empty<string>():pointer.History.Append(pointer.Current).TakeLast(32).ToArray();
+                var next=new StagePointer(1,revision,history);
+                long nextBytes=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(next,Json).Length;
+                long finalBytes=StoreBytes(store);
+                Require(nextBytes<=StageLimit-finalBytes,"Staging metadata would exceed the storage cap.");
+                WriteStageJson(pointerPath,next);published=true;
+                Print(new{profile,revision,modsDirectory=mods,packageCount=packages.Count,bytes=bytes-existing,stageStoreBytes=StoreBytes(store),scope="isolated staged copy only; no server installation or mod execution"});return 0;
+            }finally{
+                if(!published)RemoveUnpublishedStage(root,revision);
             }
-            var receipt=new StageReceipt(1,revision,packages.ToArray());
-            WriteStageJson(Path.Combine(dir,"receipt.json"),receipt);
-            VerifyStage(root,revision);
-            var history=pointer==null?Array.Empty<string>():pointer.History.Append(pointer.Current).TakeLast(32).ToArray();
-            WriteStageJson(pointerPath,new StagePointer(1,revision,history));
-            Print(new{profile,revision,modsDirectory=mods,packageCount=packages.Count,bytes=bytes-existing,stageStoreBytes=bytes,scope="isolated staged copy only; no server installation or mod execution"});return 0;
         }
         Require(pointer!=null,"No staged profile exists.");
         if(action=="stage-rollback")

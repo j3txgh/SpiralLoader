@@ -91,4 +91,41 @@ public sealed class WorkbenchIntegrationTests
         host = await ProcessRunner.RunHostAsync(temp.Path, "--mods", mods, "--profile", "workbench-demo", "--run", "addon");
         Assert.True(host.ExitCode == 0, host.Output);
     }
+    [Fact]
+    public async Task FailedStageLeavesNoOrphanAndPreservesCurrentRevision()
+    {
+        using var temp=new TempDirectory();
+        string workspace=Path.Combine(temp.Path,"workbench");
+        string tool=typeof(WorkbenchIntegrationTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(a=>a.Key=="WorkbenchPath").Value!;
+        async Task<JsonDocument> Run(params string[] args){
+            var result=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,..args]);
+            Assert.True(result.ExitCode==0,result.Output);return JsonDocument.Parse(result.Output);
+        }
+        using var init=await Run("init");using var pack=await Run("create-resource","my-data","Original/Example.wad");
+        string assets=pack.RootElement.GetProperty("assetsFolder").GetString()!;
+        File.WriteAllText(Path.Combine(assets,"original.txt"),"My original resource.");
+        using var p1=await Run("create","source-profile");using var a1=await Run("add-authored","source-profile","my-data");
+        using var e1=await Run("enable","source-profile","my-data");using var s1=await Run("stage","source-profile");
+        string sourceMods=s1.RootElement.GetProperty("modsDirectory").GetString()!;
+        using var p2=await Run("create","second-profile");using var a2=await Run("add-authored","second-profile","my-data");
+        using var e2=await Run("enable","second-profile","my-data");using var s2=await Run("stage","second-profile");
+        string root=Path.Combine(workspace,"staged","second-profile");
+        string pointer=Path.Combine(root,"current.json");
+        byte[] before=File.ReadAllBytes(pointer);
+        string[] directories=Directory.GetDirectories(root).Order().ToArray();
+        using var remove=await Run("remove","second-profile","my-data");
+        using var stagedAdd=await Run("add","second-profile",Path.Combine(sourceMods,"my-data"));
+        using var enable=await Run("enable","second-profile","my-data");
+        var failed=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,"stage","second-profile"]);
+        Assert.NotEqual(0,failed.ExitCode);
+        Assert.Contains("Cannot admit a package from the staging store",failed.Output);
+        Assert.Equal(before,File.ReadAllBytes(pointer));
+        Assert.Equal(directories,Directory.GetDirectories(root).Order().ToArray());
+        using var intact=await Run("stage-status","second-profile");
+        Assert.Equal(s2.RootElement.GetProperty("revision").GetString(),intact.RootElement.GetProperty("revision").GetString());
+        using var intactSource=await Run("stage-status","source-profile");
+        Assert.Equal(s1.RootElement.GetProperty("revision").GetString(),intactSource.RootElement.GetProperty("revision").GetString());
+    }
+
 }
