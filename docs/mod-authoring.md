@@ -314,7 +314,7 @@ Requirement and result handlers deriving from Imlight's public `BaseRequirementH
 `BaseResultHandler<T>` are discovered automatically, because mods load before Imlight scans assemblies. If
 Imlight already handles the same type, which handler wins is unspecified.
 
-## 7. Data (planned)
+## 7. Data and local asset delivery
 
 Declare data now so it is validated and planned:
 
@@ -325,8 +325,7 @@ Declare data now so it is validated and planned:
 ]
 ```
 
-Applying WAD and SpiralDB overlays is not implemented yet. `SpiralLoader.Host --plan-assets` shows the merged
-plan and conflicts. The workbench also supports data-only packages and `stage-assets` for a non-executing preview of a verified local stage; see [workbench](workbench.md). Ship only original content: never redistribute Wizard101 files.
+`SpiralLoader.Host --plan-assets` shows the merged plan and conflicts. The workbench supports data-only packages, `stage-assets` for a non-executing preview, and a separate complete local BYOD archive for exact existing DDS, PCM WAV and English locale text entries; see [client compatibility](client-compatibility.md) and [workbench](workbench.md). Applying these archives to an installed client, serving client overlays, and applying SpiralDB overlays remain unimplemented. Ship only original content: never redistribute Wizard101 files.
 
 ## 8. Trust
 

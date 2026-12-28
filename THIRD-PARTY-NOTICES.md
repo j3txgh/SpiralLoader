@@ -17,3 +17,5 @@ The independent bounded WAD directory reader uses the public format documented b
 [Spiral Shuffle](https://github.com/ljste/spiral-shuffle) is acknowledged as an independent project whose technical needs informed compatibility research; its source and assets are not included here, and no integration commitment is implied. No proprietary client files, game assets, extracted game data, or client-derived Imcodec generator inputs are distributed by this repository.
 
 For SpiralLoader contributions, see [CONTRIBUTING.md](CONTRIBUTING.md). Preserve third-party attribution and licensing when adding dependencies or derived code; do not apply SpiralLoader's default license to material you do not own.
+
+The independent English locale-file reader and patcher uses the published format observations in [WizWalker’s locale reader](https://github.com/StarrFox/wizwalker/blob/12e64737c5a1a6bc83daf17cbde3f649ce716ff5/wizwalker/file_readers/cache_handler.py) (GPL-3.0 project). No WizWalker implementation code or original game locale text is vendored.

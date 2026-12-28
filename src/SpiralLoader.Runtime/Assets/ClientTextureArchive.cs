@@ -144,7 +144,7 @@ internal static class ClientTextureArchive
 
     static byte[] Inflate(byte[] stored, int size)
     {
-        Need(size is >= 44 and <= TextureLimit, "Decoded resource exceeds bounds.");
+        Need(size is > 0 and <= TextureLimit, "Decoded resource exceeds bounds.");
         using var input = new MemoryStream(stored, writable: false);
         using var z = new ZLibStream(input, CompressionMode.Decompress);
         byte[] decoded = new byte[size]; z.ReadExactly(decoded);
@@ -162,7 +162,7 @@ internal static class ClientTextureArchive
     // are extracted to disk or returned to callers. The target name is exact.
     static (byte[] Original, bool NativeCrc) ReadTarget(Stream source, List<DirectoryEntry> entries, DirectoryEntry entry)
     {
-        Need(entry.Size is >= 44 and <= TextureLimit && entry.Stored is > 0 and <= TextureLimit + 65536,
+        Need(entry.Size is > 0 and <= TextureLimit && entry.Stored is > 0 and <= TextureLimit + 65536,
             "Target must be a bounded resource entry.");
         Need(entry.Compressed || entry.Size == entry.Stored, "Uncompressed entry size mismatch.");
         Need(!entries.Any(other => !ReferenceEquals(other, entry) && other.Stored > 0 &&
@@ -207,6 +207,20 @@ internal static class ClientTextureArchive
         return new(name, expectedBaseSha, Sha(original), entry!.Compressed, layout);
     }
 
+    internal static ClientLocaleTarget InspectLocale(Stream source, string expectedBaseSha, string name, string filter, int offset)
+    {
+        Need(source.CanRead && source.CanSeek && source.Length is > 0 and <= ArchiveLimit &&
+            ValidSha(expectedBaseSha) && Sha(source) == expectedBaseSha, "Base archive identity or size mismatch.");
+        name = name.Replace('\\', '/');
+        Need(ClientLocaleFile.IsLocalePath(name), "Choose an exact existing English locale entry.");
+        var entries = Directory(source);var entry=entries.SingleOrDefault(e=>e.Name==name);
+        Need(entry!=null,"Locale entry must already exist with exact archive name.");
+        var (original,_)=ReadTarget(source,entries,entry!);
+        var page=ClientLocaleFile.Parse(original,name).Describe(filter,offset);
+        Need(Sha(source)==expectedBaseSha,"Base archive changed during inspection.");
+        return new(name,expectedBaseSha,Sha(original),entry!.Compressed,page.Name,page.BigEndian,page.Total,page.Matched,page.Ids,page.Next);
+    }
+
     internal static void VerifyLayout(byte[] authored, ClientTextureTarget target)
     {
         Need(authored.Length == target.DecodedBytes && Shape(authored) == target.Layout,
@@ -223,7 +237,7 @@ internal static class ClientTextureArchive
         => BuildResources(source, output, expectedBaseSha, replacements.Select(x => new ClientResourceReplacement(x.Entry, x.Dds, x.Sha256)).ToArray(), false, maxOutputBytes);
 
     internal static ClientTextureReceipt BuildResources(Stream source, Stream output, string expectedBaseSha,
-        IReadOnlyList<ClientResourceReplacement> replacements, bool allowPcmWave, long maxOutputBytes = ArchiveLimit)
+        IReadOnlyList<ClientResourceReplacement> replacements, bool allowExtendedResources, long maxOutputBytes = ArchiveLimit)
     {
         Need(!ReferenceEquals(source, output) && source.CanRead && source.CanSeek && output.CanRead
             && output.CanWrite && output.CanSeek && output.Length == 0, "Expected distinct source and new output streams.");
@@ -239,9 +253,12 @@ internal static class ClientTextureArchive
         foreach (var replacement in replacements)
         {
             string name = replacement.Entry.Replace('\\', '/');
-            bool wave = allowPcmWave && name.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);
-            Need((name.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) || wave) && seen.Add(name)
-                && Manifest.PathRules.IsSafeRelativePath(name), "Only unique, safe DDS or explicitly enabled PCM WAV entries can be replaced.");
+            bool wave = allowExtendedResources && name.EndsWith(".wav", StringComparison.OrdinalIgnoreCase);
+            bool locale=allowExtendedResources&&name.EndsWith(".lang.patch.json",StringComparison.Ordinal);
+            if(locale)name=name[..^".patch.json".Length];
+            Need(!locale||ClientLocaleFile.IsLocalePath(name),"Locale patches must target an existing Locale/English/*.lang entry.");
+            Need((name.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) || wave || locale) && seen.Add(name)
+                && Manifest.PathRules.IsSafeRelativePath(name), "Only unique, safe DDS or explicitly enabled PCM WAV and English locale patches can be replaced.");
             Need(ValidSha(replacement.Sha256) && Sha(replacement.Data) == replacement.Sha256, "Replacement hash mismatch.");
             Need(byName.TryGetValue(name, out var entry), "Resource must already exist with the exact same archive name.");
             var (original, native) = ReadTarget(source, entries, entry!);
@@ -255,23 +272,28 @@ internal static class ClientTextureArchive
                 payloadOffset = target.DataOffset; payloadLength = target.DataBytes;
                 replacement.Data.AsSpan(author.DataOffset, author.DataBytes).CopyTo(original.AsSpan(payloadOffset, payloadLength));
             }
+            else if(locale)
+            {
+                original=ClientLocaleFile.Parse(original,name).Apply(replacement.Data);
+                payloadOffset=0;payloadLength=original.Length;
+            }
             else
             {
                 Need(original.Length == replacement.Data.Length && Shape(original) == Shape(replacement.Data), "Base texture layout mismatch.");
                 payloadOffset = DdsHeaderSize; payloadLength = original.Length - DdsHeaderSize;
                 replacement.Data.AsSpan(payloadOffset, payloadLength).CopyTo(original.AsSpan(payloadOffset, payloadLength));
             }
-            if (entry!.Compressed)
+            if (entry!.Compressed || original.Length!=entry.Size)
             {
-                byte[] packed = Deflate(original);
-                Need(Inflate(packed, original.Length).AsSpan().SequenceEqual(original), "Compressed replacement readback failed.");
+                byte[] packed = entry.Compressed?Deflate(original):original;
+                if(entry.Compressed)Need(Inflate(packed, original.Length).AsSpan().SequenceEqual(original), "Compressed replacement readback failed.");
                 long dest = outputLength; outputLength = checked(outputLength + packed.LongLength);
                 Need(outputLength <= ArchiveLimit && outputLength <= maxOutputBytes, "Materialized archive exceeds storage limit.");
                 byte[] metadata = new byte[17];
                 BinaryPrimitives.WriteUInt32LittleEndian(metadata, checked((uint)dest));
                 BinaryPrimitives.WriteUInt32LittleEndian(metadata.AsSpan(4), (uint)original.Length);
                 BinaryPrimitives.WriteUInt32LittleEndian(metadata.AsSpan(8), (uint)packed.Length);
-                metadata[12] = 1;
+                metadata[12] = entry.Compressed?(byte)1:(byte)0;
                 BinaryPrimitives.WriteUInt32LittleEndian(metadata.AsSpan(13), Crc(packed, native));
                 patches.Add(new(entry.Position, metadata));
                 patches.Add(new(dest, packed));

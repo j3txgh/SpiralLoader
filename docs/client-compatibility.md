@@ -185,3 +185,38 @@ The output contains local base game data; do not redistribute it. Existing
 `build-client-textures` stays DDS-only. Synthetic PCM fixture delivery is tested;
 this release does **not** establish that a specific installed game's WAV is
 loaded or heard. No audio was played during the tests.
+
+### Existing English client text entries (original locale patches)
+
+An original locale patch can change existing on-client string records, such as
+spell names or descriptions, UI labels, or available dialogue text. The local
+format is grounded in the [published WizWalker locale reader](https://github.com/StarrFox/wizwalker/blob/12e64737c5a1a6bc83daf17cbde3f649ce716ff5/wizwalker/file_readers/cache_handler.py):
+UTF-16 with BOM, CRLF-separated header and three-line records under
+`Locale/English/`. SpiralLoader's implementation is independent and verifies
+round-trip encoding, unique IDs and exact header/entry match. It preserves the
+unknown record metadata and every unedited original line without exporting
+original text. It is not a server quest, spell-engine or executable modification.
+
+```powershell
+dotnet SpiralLoader.Workbench.dll <workspace> inspect-client-locale <absolute-local-Root.wad> <base-sha256> Locale/English/Spells.lang <id-filter> <offset>
+dotnet SpiralLoader.Workbench.dll <workspace> add-original-resource <pack> <absolute-original-patch.json> Locale/English/Spells.lang.patch.json
+dotnet SpiralLoader.Workbench.dll <workspace> build-client-resources <profile> <target.wad> <absolute-local-Root.wad> <base-sha256> <revision>
+```
+
+Omit filter and offset for the first 128 IDs. Inspection returns metadata and
+record IDs, not the original string values. The portable mod holds only the
+IDs and your new original text, for example:
+
+```json
+{ "schema": 1, "replacements": [{ "id": "00001", "text": "My original spell description." }] }
+```
+
+The ID is illustrative; inspect the owner-provided exact target to select an
+existing one. Duplicate/unknown IDs or fields, unsupported encoding/path, bad
+checksums and multiline/control-character text fail closed. When a new string
+changes the byte length, the local writer appends and repoints the entry while
+retaining the original member and all unrelated archive bytes. It preserves the
+original compression mode and checksum convention. DDS and PCM WAV can be
+staged with locale patches in the same output. The output includes local base
+data and must not be redistributed. Tests use original synthetic locale text
+and the actual archive materializer; installed-client behavior is unverified.

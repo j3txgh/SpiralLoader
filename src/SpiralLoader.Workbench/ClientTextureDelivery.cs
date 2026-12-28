@@ -9,7 +9,7 @@ namespace SpiralLoader.Workbench;
 static partial class Workbench
 {
     static int BuildClientTextures(string workspace, string profile, string target, string archive,
-        string baseSha, string? expectedRevision, bool allowPcmWave = false)
+        string baseSha, string? expectedRevision, bool allowExtendedResources = false)
     {
         Require(PathRules.IsSafeRelativePath(target) && target.EndsWith(".wad", StringComparison.OrdinalIgnoreCase),
             "Select a staged WAD target.");
@@ -27,9 +27,10 @@ static partial class Workbench
         var entries = plan.entries.Where(e => e.kind == "Wad" && e.target == target).ToArray();
         Require(entries.Length is > 0 and <= 128 && entries.All(e =>
             (e.entryPath.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) && e.bytes >= 128 ||
-             allowPcmWave && e.entryPath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) && e.bytes >= 44)
+             allowExtendedResources && e.entryPath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) && e.bytes >= 44 ||
+             allowExtendedResources && e.entryPath.EndsWith(".lang.patch.json", StringComparison.Ordinal) && e.bytes is >0 and <=1024*1024)
             && e.bytes <= 16 * 1024 * 1024) && entries.Sum(e => e.bytes) <= 64L * 1024 * 1024,
-            allowPcmWave ? "Client materialization admits only bounded DDS and PCM WAV replacements." :
+            allowExtendedResources ? "Client materialization admits only bounded DDS, PCM WAV and English locale text patches." :
             "Client materialization admits only bounded DDS replacements; other resource kinds are not materialized.");
         string stage = SafeDir(Path.Combine(root, revision)), mods = SafeDir(Path.Combine(stage, "mods"));
         string token = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(target.ToUpperInvariant()))).ToLowerInvariant();
@@ -40,7 +41,7 @@ static partial class Workbench
         using var original = File.OpenRead(SafeFile(archive));
         var directory = ReadWadDirectory(archive, _ => { });
         Require(pinned.directory == directory && directory.ambiguousNames == 0, "Base directory differs from reviewed reference.");
-        string prefix = allowPcmWave ? "client-resources-" : "client-textures-";
+        string prefix = allowExtendedResources ? "client-resources-" : "client-textures-";
         string destination = Path.Combine(stage, prefix + token + ".wad");
         Require(!File.Exists(destination) && !Directory.Exists(destination), "Materialized client archive already exists; use a fresh stage.");
         long headroom = StageLimit - StoreBytes(SafeDir(Path.Combine(workspace, "staged")));
@@ -59,7 +60,7 @@ static partial class Workbench
         {
             using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
             {
-                receipt = ClientTextureArchive.BuildResources(original, output, baseSha, replacements, allowPcmWave, headroom);
+                receipt = ClientTextureArchive.BuildResources(original, output, baseSha, replacements, allowExtendedResources, headroom);
                 output.Flush(true);
             }
             VerifyStage(root, revision);
@@ -72,7 +73,7 @@ static partial class Workbench
         }
         Print(new { valid = true, profile, revision, target, archivePath = destination,
             receipt.Bytes, receipt.BaseSha256, receipt.OutputSha256, receipt.Changes,
-            scope = allowPcmWave ? "Local BYOD texture/sound-replaced client archive, unchanged bytes and CRC verified; contains user-local base data. Do not redistribute. No installation or in-game claim." :
+            scope = allowExtendedResources ? "Local BYOD texture/sound/locale-modified client archive, unchanged bytes and CRC verified; contains user-local base data. Do not redistribute. No installation or in-game claim." :
                 "Local BYOD texture-replaced client archive, unchanged bytes and CRC verified; contains user-local base data. Do not redistribute. No installation or in-game claim." });
         return 0;
     }
@@ -83,6 +84,15 @@ static partial class Workbench
         using var stream=File.OpenRead(SafeFile(archive));
         var target=ClientTextureArchive.InspectSound(stream,baseSha,PathRules.Normalize(entry));
         Print(new{target,scope="Verified local PCM16 WAV layout metadata only; no original samples extracted or exported."});
+        return 0;
+    }
+    static int InspectClientLocale(string archive,string baseSha,string entry,string filter,int offset)
+    {
+        Require(Path.IsPathFullyQualified(archive)&&Path.GetExtension(archive).Equals(".wad",StringComparison.OrdinalIgnoreCase),"Choose an absolute local BYOD WAD.");
+        PortableResourceParts(entry);
+        using var stream=File.OpenRead(SafeFile(archive));
+        var target=ClientTextureArchive.InspectLocale(stream,baseSha,PathRules.Normalize(entry),filter,offset);
+        Print(new{target,scope="Verified local locale metadata and exact record IDs only; no original text extracted or exported."});
         return 0;
     }
 }
