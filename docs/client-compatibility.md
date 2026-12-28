@@ -364,3 +364,40 @@ equality. Original SHA-256:
 patched SHA-256:
 `85a5e39517854c01f0128a15e32e83233536c437b30bc32ff35d6d53a4f93fdd`.
 No proprietary POI was used, so native acceptance remains separate.
+
+### Create entirely original static geometry for future custom areas
+
+`build-original-bcd` converts original local JSON geometry into a new BCD
+asset using the published [Imcodec.BCD binary layout](https://github.com/Jooty/Imcodec/tree/58022ba25c36a9be6132c6f044b6dc9ba7220f0f/src/Imcodec.BCD).
+It is not a replacement mechanism for existing game collision files.
+Example original, standalone shape:
+
+```json
+{"schema":1,"shapes":[{"name":"floor","kind":"box","material":"OriginalStone","position":[0,0,0],"categoryFlags":1,"collisionFlags":3,"size":[10,8,1]}]}
+```
+
+Shapes can be `box` (positive three-axis size), `sphere` (positive radius),
+or `mesh` (original XYZ vertices and zero-based triangle indices).
+The authoring subset uses identity orientation and unit scale, explicit
+translation, and only the published static Object/Walkable/ClientObject
+flag bits 1/2/128. Mesh triangle normals are computed from the declared
+winding; degenerate faces and out-of-range indices are rejected.
+
+```text
+dotnet SpiralLoader.Workbench.dll <workspace> build-original-bcd <pack-id> <absolute-original-geometry.json> Maps/OriginalArea.bcd
+```
+
+The result is an original data asset that can be exported in an original-only
+mod WAD. It contains no copied base geometry. The client resource materializer
+does not allow BCD replacements, and this authoring support does not prove
+that the real game will load a new area, support jumping, or accept any
+particular flag combination. Native integration is still a separate task.
+
+Independent synthetic compatibility check: all fourteen exact pinned
+Imcodec.BCD source files were separately compiled. The original-only WAD
+export contained a 367-byte BCD (three shapes: one box, one sphere, one
+three-vertex/one-face mesh). The upstream parser checked the shape types,
+flags, dimensions, translation, identity transforms, triangle indices and
+normal; its writer reproduced the complete payload byte-for-byte
+(SHA-256 `8c165153c732ac8f17b908bc8a73199699a4480932102152d049708bf952d5e6`).
+This is original file-format compatibility, not a live collision or map test.

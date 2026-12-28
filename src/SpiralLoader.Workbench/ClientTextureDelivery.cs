@@ -130,6 +130,24 @@ static partial class Workbench
         finally{if(File.Exists(temp))File.Delete(SafeFile(temp));}
     }
 
+    static int BuildOriginalBcd(string workspace,string id,string originalJson,string entry)
+    {
+        AuthoredPackPath(workspace,id);PortableResourceParts(entry);
+        Require(entry.EndsWith(".bcd",StringComparison.Ordinal)&&Path.IsPathFullyQualified(originalJson),"Choose original local geometry JSON and a new BCD resource path.");
+        using var input=File.OpenRead(SafeFile(originalJson));
+        Require(input.Length is >0 and <=8*1024*1024,"Original BCD source exceeds bounds.");
+        byte[] bytes=new byte[(int)input.Length];input.ReadExactly(bytes);Require(input.ReadByte()==-1,"Original source changed while reading.");
+        var bcd=OriginalBcdGeometry.Build(bytes);
+        string temp=Path.Combine(SafeDir(Path.Combine(workspace,"authored")),"original-geometry-"+Guid.NewGuid().ToString("N")+".bcd");
+        try
+        {
+            using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){output.Write(bcd);output.Flush(true);}
+            return AddOriginalResource(workspace,id,temp,entry,new{format="original BCD static geometry",sourceSha256=Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),
+                scope="New original geometry asset only; not a patch to any existing client collision data."});
+        }
+        finally{if(File.Exists(temp))File.Delete(SafeFile(temp));}
+    }
+
     static int InspectClientPoi(string archive,string baseSha,string entry,int offset)
     {
         Require(Path.IsPathFullyQualified(archive)&&Path.GetExtension(archive).Equals(".wad",StringComparison.OrdinalIgnoreCase),"Choose an absolute local BYOD WAD.");
