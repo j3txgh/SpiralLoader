@@ -155,7 +155,7 @@ static partial class Workbench
     {
         try
         {
-            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|create-resource <id> <archive>|inspect-wad <absolute-file> [search] [offset]|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets|export-resources|verify-resources <profile>|match-wad <profile> <target> <absolute-file>");
+            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|create-resource <id> <archive>|inspect-wad <absolute-file> [search] [offset]|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets|export-resources|verify-resources <profile>|match-wad <profile> <target> <absolute-file>|build-wad|verify-wad <profile> <target>");
             string root=Path.GetFullPath(args[0]), cmd=args[1];
             if(cmd=="init")
             {
@@ -184,6 +184,7 @@ static partial class Workbench
                 Write(path,new(1,[],[]));Print(new{profile=args[2],created=true});return 0;
             }
             var state=Read(path);
+            if(cmd is "build-wad" or "verify-wad"){Require(args.Length==4,"WAD export requires a profile and declared target.");return OriginalWad(root,args[2],args[3],cmd=="verify-wad");}
             if(cmd=="match-wad"){Require(args.Length==5,"match-wad requires a profile, target and local archive.");return MatchWadTargets(root,args[2],args[3],args[4]);}
             if(cmd is "stage" or "stage-status" or "stage-rollback" or "stage-config" or "stage-assets" or "export-resources" or "verify-resources"){Require(args.Length==3,"Staging takes one profile.");return StageCommand(root,args[2],cmd,state); }
             if(cmd=="show"){Require(args.Length==3,"show takes one profile");Print(state);return 0;}
