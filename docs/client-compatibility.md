@@ -64,26 +64,19 @@ interfaces in the available authorized source. If no such interface is
 available, explicitly report that limitation rather than substituting mock
 execution or publishing a purported native loader.
 
-## First native-format content sample
+## Ahziael built-in customs versus SpiralLoader
 
-Ahziael's current source supports custom area variants over existing zone geometry,
-custom creatures and battles, vendor/trainer NPCs, quest-template copies and
-server-side custom cards. Custom cards use an existing client-visible card
-appearance. New independent map geometry, worlds, spell animations and dialogue
-presentation remain separate client-content work. The current movement service
-relays jump events; it does not implement vertical movement physics.
+Ahziael already supports private area variants, custom creatures and battles,
+vendor/trainer NPCs, quest-template copies and server-authored custom cards
+using an existing client-visible appearance. These features do not require
+SpiralLoader. The two standalone data-only examples formerly in this
+repository were moved to [Ahziael's upstream example-customs PR](https://github.com/Niduus/Imlight/pull/1864).
+They are not SpiralLoader extension demonstrations.
 
-[Spiral Observatory Trial](../examples/SpiralObservatoryTrial/README.md) is a
-first-party original battle arrangement in a disabled private variant of an
-existing arena. The actual managed Ahziael Manager share parser accepted the
-file in an empty isolated preflight (1 accepted, 0 skipped; no files written by parsing). Actual isolated import then wrote the disabled variant and a backup ZIP; no existing install was touched.
-No native gameplay test, entrance or new map/world is claimed.
-A second first-party example, [Meridian Mend](../examples/MeridianMend/README.md),
-defines a custom two-pip self-heal and a stat-free amulet carrying the
-card. The actual manager import and actual CoreLib card/gear parsers
-preserved the definition in an isolated directory. This is an authored
-server effect using existing Pixie client presentation, not a novel
-client asset or a verified in-game cast.
+New independent map geometry, worlds, spell animations and dialogue
+presentation remain separate client-content work. The current Ahziael
+movement service relays jump events; it does not implement vertical
+movement physics. Native client extension support is unverified.
 
 Native local testing must use a separate install/database and stay private.
 The manager's `GameDataServer` supports already installed BYOD files
