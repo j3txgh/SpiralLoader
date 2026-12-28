@@ -83,6 +83,10 @@ public sealed class MainWindow:Window
     readonly TextBox archiveTarget=new(){Watermark="Relative .wad target"};
     readonly TextBox originalFile=new(){Watermark="Original data file path"};
     readonly TextBox originalEntry=new(){Watermark="Relative entry within archive"};
+    readonly Expander resourceEditor=new(){Header="Replace or restore",IsExpanded=false};
+    readonly TextBlock selectedOriginal=new(){Text="List original files and select one to review its current bytes.",TextWrapping=TextWrapping.Wrap,FontSize=12};
+    readonly ComboBox backupVersions=new(){HorizontalAlignment=HorizontalAlignment.Stretch,PlaceholderText="Select a verified backup"};
+    string? editWorkspace,editPack,editEntry,editSha;
     readonly TextBox metadataName=new(){Watermark="Display name"};
     readonly TextBox metadataVersion=new(){Watermark="Version (0.1.0)"};
     readonly TextBox metadataDescription=new(){Watermark="Description",AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MaxHeight=90};
@@ -121,7 +125,7 @@ public sealed class MainWindow:Window
     {
         Title="SpiralLoader | Mod Workbench"; Width=1050;Height=730;MinWidth=740;MinHeight=520;
         Background=new SolidColorBrush(Color.Parse("#181525"));
-        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(authoredPacks,"Existing authored resource packs"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts"); AutomationProperties.SetName(stagedWadTargets,"Reviewed staged archive target"); AutomationProperties.SetName(stagedEntries,"Staged original resource entries"); AutomationProperties.SetName(stagedEntryFilter,"Filter staged original entries"); AutomationProperties.SetName(originalFile,"Original resource file"); AutomationProperties.SetName(originalEntry,"Relative resource entry"); AutomationProperties.SetName(metadataName,"Pack display name"); AutomationProperties.SetName(metadataVersion,"Pack version"); AutomationProperties.SetName(metadataDescription,"Pack description"); AutomationProperties.SetName(portableZip,"Trusted local portable mod ZIP");
+        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(authoredPacks,"Existing authored resource packs"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts"); AutomationProperties.SetName(stagedWadTargets,"Reviewed staged archive target"); AutomationProperties.SetName(stagedEntries,"Staged original resource entries"); AutomationProperties.SetName(stagedEntryFilter,"Filter staged original entries"); AutomationProperties.SetName(originalFile,"Original resource file"); AutomationProperties.SetName(originalEntry,"Relative resource entry");AutomationProperties.SetName(backupVersions,"Verified original backup versions"); AutomationProperties.SetName(metadataName,"Pack display name"); AutomationProperties.SetName(metadataVersion,"Pack version"); AutomationProperties.SetName(metadataDescription,"Pack description"); AutomationProperties.SetName(portableZip,"Trusted local portable mod ZIP");
         var root=new Grid{Margin=new Thickness(18),RowDefinitions=new RowDefinitions("Auto,Auto,Auto,*,Auto")};
         var header=new StackPanel{Spacing=4};
         header.Children.Add(new TextBlock{Text="SPIRALLOADER",FontSize=13,FontWeight=FontWeight.SemiBold,Foreground=new SolidColorBrush(Color.Parse("#C5A76A"))});
@@ -192,6 +196,15 @@ public sealed class MainWindow:Window
             var result=await Client.Run("add-original-resource",resourceId.Text??"",originalFile.Text??"",originalEntry.Text??"");PresentResult(result);
         })));
 
+        var resourceEditFields=new StackPanel{Spacing=7};
+        resourceEditFields.Children.Add(Button("Select listed original",SelectOriginalForEdit));
+        resourceEditFields.Children.Add(selectedOriginal);
+        resourceEditFields.Children.Add(new TextBlock{Text="Choose your replacement file in the field above. Replacing keeps a verified backup of the previous resource.",TextWrapping=TextWrapping.Wrap,FontSize=12});
+        resourceEditFields.Children.Add(Button("Replace selected original",()=>OriginalResourceEdit(false)));
+        resourceEditFields.Children.Add(Button("List saved versions",LoadOriginalBackups));
+        resourceEditFields.Children.Add(backupVersions);
+        resourceEditFields.Children.Add(Button("Restore selected backup",()=>OriginalResourceEdit(true)));
+        resourceEditor.Content=resourceEditFields;filesPanel.Children.Add(resourceEditor);
         var exportFields=new StackPanel{Spacing=7};
         exportFields.Children.Add(new TextBlock{Text="Creates a local ZIP of your authored original data only. Share only files you are entitled to redistribute.",TextWrapping=TextWrapping.Wrap,FontSize=12});
         exportFields.Children.Add(Button("Export local mod ZIP",()=>Action("Export local mod ZIP",async()=>PresentResult(await Client.Run("package-authored",resourceId.Text??"")))));
@@ -267,8 +280,8 @@ public sealed class MainWindow:Window
         footer.Children.Add(new TextBlock{Text="Local only · No game, server, or mod process is launched by this workbench.",Foreground=new SolidColorBrush(Color.Parse("#B8B2CA")),FontSize=12,TextWrapping=TextWrapping.Wrap});
         root.Children.Add(footer);Grid.SetRow(footer,4);
         Content=root;
-        workspace.TextChanged+=(_,_)=>{latestResult=null;ClearWadTargets();authoredPacks.ItemsSource=Array.Empty<string>();authoredPacks.SelectedItem=null;resourceId.Text="";profiles.ItemsSource=Array.Empty<string>();profiles.SelectedItem=null;mods.ItemsSource=Array.Empty<PackageRow>();};
-        resourceId.TextChanged+=(_,_)=>activeAuthorPack.Text=string.IsNullOrWhiteSpace(resourceId.Text)?"No pack selected":"Pack: "+resourceId.Text;
+        workspace.TextChanged+=(_,_)=>{latestResult=null;ClearOriginalEdit();ClearWadTargets();authoredPacks.ItemsSource=Array.Empty<string>();authoredPacks.SelectedItem=null;resourceId.Text="";profiles.ItemsSource=Array.Empty<string>();profiles.SelectedItem=null;mods.ItemsSource=Array.Empty<PackageRow>();};
+        resourceId.TextChanged+=(_,_)=>{activeAuthorPack.Text=string.IsNullOrWhiteSpace(resourceId.Text)?"No pack selected":"Pack: "+resourceId.Text;if(editPack!=resourceId.Text)ClearOriginalEdit();};
         stagedWadTargets.SelectionChanged+=(_,_)=>RefreshStagedEntries();
         stagedEntryFilter.TextChanged+=(_,_)=>RefreshStagedEntries();
         authoredPacks.SelectionChanged+=(_,_)=>{if(authoredPacks.SelectedItem is string id)resourceId.Text=id;};
@@ -283,12 +296,12 @@ public sealed class MainWindow:Window
         button.Click+=async (_,_)=>await execute();actions.Add(button);return button;
     }
     async Task Action(string label,Func<Task> execute) {
-        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;authoredPacks.IsEnabled=false;metadataName.IsEnabled=false;metadataVersion.IsEnabled=false;metadataDescription.IsEnabled=false;portableZip.IsEnabled=false;stagedEntries.IsEnabled=false;stagedEntryFilter.IsEnabled=false;
+        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;authoredPacks.IsEnabled=false;metadataName.IsEnabled=false;metadataVersion.IsEnabled=false;metadataDescription.IsEnabled=false;portableZip.IsEnabled=false;backupVersions.IsEnabled=false;stagedEntries.IsEnabled=false;stagedEntryFilter.IsEnabled=false;
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(WorkbenchCommandException e) when(e.Result is JsonElement result) {status.Text=label+" failed. "+e.Message;PresentResult(result);}
         catch(Exception e){latestResult=null;status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
-        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;portableZip.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;}
+        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;portableZip.IsEnabled=true;backupVersions.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;}
     }
     void PresentResult(JsonElement result) {
         latestResult=result.Clone();details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
@@ -297,6 +310,41 @@ public sealed class MainWindow:Window
         var chosen=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose an existing workbench workspace",AllowMultiple=false});
         if(chosen.Count==1&&chosen[0].TryGetLocalPath() is string path) workspace.Text=path;
     }
+    void ClearOriginalEdit(){
+        editWorkspace=editPack=editEntry=editSha=null;
+        backupVersions.ItemsSource=Array.Empty<string>();backupVersions.SelectedItem=null;
+        selectedOriginal.Text="List original files and select one to review its current bytes.";
+    }
+    Task SelectOriginalForEdit()=>Action("Select listed original",()=>{
+        if(latestResult is not JsonElement result||!result.TryGetProperty("authoredResources",out var resources)||
+            result.GetProperty("id").GetString()!=resourceId.Text||resultRows.SelectedIndex<0||resultRows.SelectedIndex>=resources.GetArrayLength())
+            throw new InvalidOperationException("List original files for this pack and select the entry to edit.");
+        var entry=resources[resultRows.SelectedIndex];
+        ClearOriginalEdit();editWorkspace=workspace.Text;editPack=resourceId.Text;editEntry=entry.GetProperty("entry").GetString();editSha=entry.GetProperty("sha256").GetString();
+        selectedOriginal.Text="Selected: "+editEntry+"\nCurrent SHA-256: "+editSha;
+        return Task.CompletedTask;
+    });
+    void RequireOriginalSelection(){
+        if(editWorkspace!=workspace.Text||editPack!=resourceId.Text||editEntry==null||editSha==null)
+            throw new InvalidOperationException("List original files and select the entry first.");
+    }
+    Task LoadOriginalBackups()=>Action("List saved versions",async()=>{
+        RequireOriginalSelection();
+        var result=await Client.Run("list-resource-versions",editPack!,editEntry!);
+        backupVersions.ItemsSource=result.GetProperty("versions").EnumerateArray().Select(v=>v.GetProperty("sha256").GetString()!).ToArray();
+        backupVersions.SelectedItem=null;PresentResult(result);
+    });
+    Task OriginalResourceEdit(bool restore)=>Action(restore?"Restore selected backup":"Replace selected original",async()=>{
+        RequireOriginalSelection();
+        JsonElement result;
+        if(restore){
+            if(backupVersions.SelectedItem is not string backup)throw new InvalidOperationException("List and select a verified backup.");
+            result=await Client.Run("restore-original-resource",editPack!,editEntry!,editSha!,backup);
+        }else result=await Client.Run("replace-original-resource",editPack!,originalFile.Text??"",editEntry!,editSha!);
+        editSha=result.GetProperty("sha256").GetString();
+        selectedOriginal.Text="Selected: "+editEntry+"\nCurrent SHA-256: "+editSha;
+        backupVersions.ItemsSource=Array.Empty<string>();backupVersions.SelectedItem=null;PresentResult(result);
+    });
     async Task UseDirectoryEntryName()=>await Action("Use selected entry name",async()=>{
         if(latestResult is not JsonElement result||!result.TryGetProperty("matched",out _)||wadFile.Text!=previousWad||
             resultRows.SelectedIndex<0)
@@ -504,6 +552,13 @@ public sealed class MainWindow:Window
         }
         await ClickHeadless("List original files");
         using(var inventory=JsonDocument.Parse(details.Text??""))if(inventory.RootElement.GetProperty("authoredResources").GetArrayLength()!=1||!resultHeadline.Text!.Contains("original authored"))throw new IOException("Authored resource inventory failed.");
+        resourceEditor.IsExpanded=true;resultRows.SelectedIndex=0;await ClickHeadless("Select listed original");
+        string replacementInput=Path.Combine(path,"headless-replacement.txt");File.WriteAllText(replacementInput,"Replacement original test data.");
+        originalFile.Text=replacementInput;await ClickHeadless("Replace selected original");
+        if(File.ReadAllText(Path.Combine(authoredFolder,"assets","original.txt"))!="Replacement original test data.")throw new IOException("Original replacement failed.");
+        await ClickHeadless("List saved versions");
+        backupVersions.SelectedIndex=0;await ClickHeadless("Restore selected backup");
+        if(File.ReadAllText(Path.Combine(authoredFolder,"assets","original.txt"))!="Original headless test resource.")throw new IOException("Original backup restoration failed.");
         await ClickHeadless("Find authored packs");
         if(!(authoredPacks.ItemsSource as string[]??[]).Contains("my-resources"))throw new IOException("Authored pack inventory failed.");
         authoredPacks.SelectedItem="my-resources";await ClickHeadless("Add pack to profile");
