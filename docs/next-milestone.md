@@ -4,7 +4,7 @@ SpiralLoader is an Ahziael-first mod loader, public mod API and client-facing de
 
 ## Current milestone
 
-The full 1.2.0 server integration patch series has been rebased to current Ahziael QA, replayed exactly, and compiled locally against the existing matching generated dependencies. Its public modding API matches the prior baseline. The workbench supports original data-only resource authoring, reversible edits, local portable pack ZIPs, verified staging, standalone original-only WAD-format output, directory-name matching/reference pinning, texture preview and bounded PNG-to-DDS conversion. It can export a disabled loader configuration plan. No complete connected gameplay session or native client extension is verified.
+The full 1.2.0 server integration patch series has been rebased to current Ahziael QA, replayed exactly, and compiled locally against the existing matching generated dependencies. Its public modding API matches the prior baseline. The workbench supports original data-only resource authoring, reversible edits, local portable pack ZIPs, verified staging, standalone original-only WAD-format output, directory-name matching/reference pinning, texture preview and bounded PNG-to-DDS conversion. It can export a disabled loader configuration plan. Complete local BYOD WAD texture replacement now produces a full archive, independently parsed against the actual local client data format. No complete connected gameplay session, in-game rendering, or native client code extension is verified.
 
 ## Next milestones
 

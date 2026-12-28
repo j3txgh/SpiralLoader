@@ -18,6 +18,7 @@ These are different capabilities, with different evidence:
 | Existing client-facing server behavior | The upstream server source and docs describe built-in client object-state tags and ordinary session messages | Source-backed, not a new native client mod loader |
 | Original resource authoring | Real workbench commands and Avalonia headless interaction tests: pack, inspect, review, stage, replace/restore, portable ZIP, original-only WAD-format output, PNG/DDS preview and conversion | Verified locally/offline |
 | Local game archive targeting | Bounded WAD directory name matching and reference pinning; actual authorized local Root.wad directory test, original file size and modification time unchanged | Metadata only |
+| Complete local BYOD texture materialization | Actual Root.wad copy with an original BC3 replacement; independent Imcodec parser loaded 180,713 entries and exact new texture bytes | Verified archive format; not installed or rendered in game |
 | Native client resource loading | No connected original client with a newly authored SpiralLoader resource has been observed | Not verified |
 | Native client plugin/code interface | No documented independently verified native client extension SDK found in the reviewed source | Not implemented/verified |
 
@@ -42,6 +43,43 @@ The standalone test WAD has only the mod-contributed files. It must not be
 treated as a replacement for a complete game archive. Archive directory
 identity checks do not validate payload compatibility. Original PNG/DDS
 previews demonstrate the workbench's decoder, not the game's renderer.
+
+## Complete local texture-modified WAD
+
+SpiralLoader now materializes a **complete client resource archive** from a
+user-supplied local BYOD WAD and a conflict-free staged texture pack. The
+source remains read-only. No game code, process injection, script execution,
+new directory entries or installed-archive mutation is involved. A replacement
+must match an existing legacy 2D DDS name, decoded size, dimensions, mip chain
+and pixel format. Uncompressed entries keep their offsets; compressed KIWAD
+entries append a new zlib member and repoint only that entry. Source and
+replacement hashes, the source checksum convention, output checksum, size
+and every otherwise unchanged byte are checked. Unsupported layouts,
+ambiguous names, aliases and mismatched checksums fail closed.
+
+After staging a profile and pinning its reviewed WAD directory:
+
+```powershell
+dotnet SpiralLoader.Workbench.dll <workspace> record-wad-reference <profile> <target.wad> <absolute-local-base.wad> <revision>
+dotnet SpiralLoader.Workbench.dll <workspace> build-client-textures <profile> <target.wad> <absolute-local-base.wad> <base-sha256> <revision>
+```
+
+Supply the exact SHA-256 of your own local base WAD. The output is a new
+artifact inside the staging store, bounded by its existing storage cap,
+never written over the installed game file. The complete output contains
+your local game data: **do not share, commit, or redistribute it**. Only
+your original texture pack is portable. No installation, launcher change or
+client process is performed by this operation.
+
+On 2026-12-28 a local authorized Root.wad (302,978,791 bytes, 180,713
+entries) was materialized with one independently created 512×16 BC3
+experience-bar texture. The resulting 302,979,214-byte copy was accepted by
+the actual trusted Imcodec.Wad parser, which returned all 180,713 entries
+and the 8,320-byte new texture with exact expected SHA-256. The original
+archive's SHA-256 remained unchanged. This is actual complete-archive
+materialization and independent decoding evidence, **not in-game rendering
+proof**. Client testing still requires an isolated private setup and normal
+launch.
 
 ## Acceptance boundary for native client support
 

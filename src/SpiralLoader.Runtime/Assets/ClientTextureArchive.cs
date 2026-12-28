@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Offline, data-only local client texture materialization. KIWAD directory layout
+// is described by BSD-3-Clause Imcodec at 58022ba25c36a9be6132c6f044b6dc9ba7220f0f.
+// Never modifies the base archive, loads a game process, or distributes game data.
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.IO.Compression;
+using System.Text;
+
+namespace SpiralLoader.Runtime.Assets;
+
+internal record ClientTextureReplacement(string Entry, byte[] Dds, string Sha256);
+internal record ClientTextureChange(string Entry, long Offset, long Bytes, string OriginalSha256, string PatchedSha256);
+internal record ClientTextureReceipt(string BaseSha256, string OutputSha256, long Bytes, IReadOnlyList<ClientTextureChange> Changes);
+
+internal static class ClientTextureArchive
+{
+    const int HeaderLimit = 64 * 1024 * 1024;
+    const long ArchiveLimit = 512L * 1024 * 1024;
+    const int TextureLimit = 16 * 1024 * 1024;
+    const int TotalTextureLimit = 64 * 1024 * 1024;
+    const int DdsHeaderSize = 128;
+    static readonly UTF8Encoding Utf8 = new(false, true);
+    static readonly uint[] CrcTable = Enumerable.Range(0, 256).Select(i =>
+    {
+        uint value = (uint)i;
+        for (int bit = 0; bit < 8; bit++) value = (value & 1) != 0 ? 0xedb88320u ^ (value >> 1) : value >> 1;
+        return value;
+    }).ToArray();
+
+    sealed record DirectoryEntry(string Name, long Position, long Offset, int Stored, int Size, bool Compressed, uint Crc);
+    sealed record Patch(long Offset, byte[] Bytes);
+    sealed record TextureShape(uint Width, uint Height, uint Mips, uint Pitch, uint Flags, uint FourCc, uint Bits,
+        uint Red, uint Green, uint Blue, uint Alpha);
+    static void Need(bool condition, string message)
+    {
+        if (!condition) throw new InvalidDataException(message);
+    }
+    static string Sha(Stream stream)
+    {
+        stream.Position = 0;
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+    }
+    static string Sha(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+    static bool ValidSha(string hash) => hash.Length == 64 && hash.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    static uint Crc(ReadOnlySpan<byte> data, bool native = false)
+    {
+        uint v = native ? 0u : uint.MaxValue;
+        foreach (byte b in data) v = CrcTable[(v ^ b) & 255] ^ (v >> 8);
+        return native ? v : ~v;
+    }
+    static uint U32(ReadOnlySpan<byte> bytes, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(bytes[offset..]);
+
+    // Require one ordinary two-dimensional legacy DDS, with a complete known
+    // mip chain. The original 128-byte header stays intact in the output.
+    static TextureShape Shape(byte[] bytes)
+    {
+        Need(bytes.Length is >= DdsHeaderSize and <= TextureLimit && bytes.AsSpan(0, 4).SequenceEqual("DDS "u8)
+            && U32(bytes, 4) == 124 && U32(bytes, 76) == 32, "Expected a bounded legacy DDS.");
+        uint width = U32(bytes, 16), height = U32(bytes, 12), mips = Math.Max(1, U32(bytes, 28));
+        uint pitch = U32(bytes, 20), flags = U32(bytes, 80), four = U32(bytes, 84), bits = U32(bytes, 88);
+        Need(width is > 0 and <= 4096 && height is > 0 and <= 4096 && mips <= 13
+            && U32(bytes, 24) <= 1 && U32(bytes, 112) == 0, "Unsupported DDS dimensions, volume or cubemap.");
+        uint red = U32(bytes, 92), green = U32(bytes, 96), blue = U32(bytes, 100), alpha = U32(bytes, 104);
+        int blockBytes = (flags & 4) != 0 ? four switch { 0x31545844 => 8, 0x33545844 or 0x35545844 => 16, _ => -1 } : 0;
+        Need(blockBytes >= 0, "Only legacy BC1/BC2/BC3 and 32-bit color textures are supported.");
+        if (blockBytes == 0)
+        {
+            Need((flags & 0x40) != 0 && four == 0 && bits == 32 && pitch == width * 4
+                && ((red == 0xff0000 && green == 0xff00 && blue == 0xff) || (red == 0xff && green == 0xff00 && blue == 0xff0000))
+                && (alpha == 0 || alpha == 0xff000000), "Unsupported 32-bit DDS layout.");
+        }
+        long size = DdsHeaderSize;
+        uint w = width, h = height;
+        for (uint level = 0; level < mips; level++)
+        {
+            size += blockBytes == 0 ? (long)w * h * 4 : (long)((w + 3) / 4) * ((h + 3) / 4) * blockBytes;
+            if (level + 1 < mips) Need(w > 1 || h > 1, "DDS has too many mip levels.");
+            w = Math.Max(1, w / 2); h = Math.Max(1, h / 2);
+        }
+        Need(size == bytes.Length, "DDS mip chain is incomplete or has trailing data.");
+        return new(width, height, mips, pitch, flags, four, bits, red, green, blue, alpha);
+    }
+
+    static List<DirectoryEntry> Directory(Stream source)
+    {
+        source.Position = 0;
+        using var reader = new BinaryReader(source, Utf8, leaveOpen: true);
+        Need(reader.ReadBytes(5).AsSpan().SequenceEqual("KIWAD"u8), "Not a KIWAD.");
+        uint version = reader.ReadUInt32(), count = reader.ReadUInt32();
+        Need(version is 1 or 2 && count <= 1_000_000, "Unsupported directory version or entry count.");
+        if (version == 2) reader.ReadByte();
+        var entries = new List<DirectoryEntry>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long firstData = source.Length;
+        for (int i = 0; i < count; i++)
+        {
+            long pos = source.Position;
+            Need(pos + 21 <= Math.Min(source.Length, HeaderLimit), "Directory exceeds bounds.");
+            uint offset = reader.ReadUInt32(), size = reader.ReadUInt32(), packed = reader.ReadUInt32();
+            byte compressed = reader.ReadByte();
+            uint crc = reader.ReadUInt32(); int len = reader.ReadInt32();
+            Need(compressed <= 1 && len is > 0 and <= 4096 && source.Position + len <= Math.Min(source.Length, HeaderLimit),
+                "Invalid directory metadata.");
+            byte[] raw = reader.ReadBytes(len);
+            Need(raw.Length == len && raw[^1] == 0, "Invalid directory name terminator.");
+            string name = Utf8.GetString(raw.AsSpan(0, raw.Length - 1)).Replace('\\', '/');
+            Need(name.Length > 0 && !name.Any(char.IsControl) && names.Add(name), "Ambiguous or invalid directory name.");
+            long stored = compressed == 1 ? packed : size;
+            Need(offset <= source.Length && stored <= source.Length - offset && size <= int.MaxValue && stored <= int.MaxValue,
+                "Archive entry outside bounded file.");
+            if (stored != 0) firstData = Math.Min(firstData, offset);
+            entries.Add(new(name, pos, offset, (int)stored, (int)size, compressed == 1, crc));
+        }
+        Need(source.Position <= firstData, "Directory overlaps payload.");
+        return entries;
+    }
+
+    static byte[] ReadAt(Stream source, long offset, int length)
+    {
+        var bytes = new byte[length]; source.Position = offset; source.ReadExactly(bytes); return bytes;
+    }
+    static void CompareUnchanged(Stream source, Stream output, long offset, long length)
+    {
+        byte[] a = new byte[65536], b = new byte[65536];
+        source.Position = output.Position = offset;
+        while (length > 0)
+        {
+            int n = (int)Math.Min(length, a.Length);
+            source.ReadExactly(a.AsSpan(0, n)); output.ReadExactly(b.AsSpan(0, n));
+            Need(a.AsSpan(0, n).SequenceEqual(b.AsSpan(0, n)), "Unexpected modified archive bytes.");
+            length -= n;
+        }
+    }
+
+    static byte[] Inflate(byte[] stored, int size)
+    {
+        Need(size is >= DdsHeaderSize and <= TextureLimit, "Decoded texture exceeds bounds.");
+        using var input = new MemoryStream(stored, writable: false);
+        using var z = new ZLibStream(input, CompressionMode.Decompress);
+        byte[] decoded = new byte[size]; z.ReadExactly(decoded);
+        Need(z.ReadByte() == -1, "Compressed texture expands beyond its declared size.");
+        return decoded;
+    }
+    static byte[] Deflate(byte[] data)
+    {
+        using var output = new MemoryStream();
+        using (var z = new ZLibStream(output, CompressionLevel.Optimal, leaveOpen: true)) z.Write(data);
+        return output.ToArray();
+    }
+
+    // Streams must refer to distinct files: source is opened read-only by the
+    // caller, output is a newly created empty local artifact. Validation
+    // precedes writing. Uncompressed textures keep their existing offsets;
+    // compressed replacements append a zlib member and update only that entry's
+    // metadata, retaining the original member and every other byte locally.
+    internal static ClientTextureReceipt Build(Stream source, Stream output, string expectedBaseSha,
+        IReadOnlyList<ClientTextureReplacement> replacements, long maxOutputBytes = ArchiveLimit)
+    {
+        Need(!ReferenceEquals(source, output) && source.CanRead && source.CanSeek && output.CanRead
+            && output.CanWrite && output.CanSeek && output.Length == 0, "Expected distinct source and new output streams.");
+        Need(source.Length is > 0 and <= ArchiveLimit && ValidSha(expectedBaseSha) && Sha(source) == expectedBaseSha,
+            "Base archive identity or size mismatch.");
+        Need(replacements.Count is > 0 and <= 128 && replacements.Sum(r => (long)r.Dds.Length) <= TotalTextureLimit,
+            "Texture replacement count or size exceeds bounds.");
+        var entries = Directory(source);
+        var byName = entries.ToDictionary(e => e.Name, StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var changes = new List<ClientTextureChange>(); var patches = new List<Patch>();
+        long outputLength = source.Length;
+        foreach (var replacement in replacements)
+        {
+            string name = replacement.Entry.Replace('\\', '/');
+            Need(name.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) && seen.Add(name)
+                && Manifest.PathRules.IsSafeRelativePath(name), "Only unique, safe DDS entries can be replaced.");
+            Need(ValidSha(replacement.Sha256) && Sha(replacement.Dds) == replacement.Sha256, "Replacement hash mismatch.");
+            var shape = Shape(replacement.Dds);
+            Need(byName.TryGetValue(name, out var entry), "Texture must already exist with the exact same archive name.");
+            Need(entry!.Size == replacement.Dds.Length && entry.Stored is > 0 and <= TextureLimit + 65536,
+                "Target must be a bounded archive entry of identical decoded size.");
+            Need(entry.Compressed || entry.Size == entry.Stored, "Uncompressed entry size mismatch.");
+            Need(!entries.Any(other => !ReferenceEquals(other, entry) && other.Stored > 0 &&
+                other.Offset < entry.Offset + entry.Stored && entry.Offset < other.Offset + other.Stored),
+                "Target aliases or overlaps another archive entry.");
+            byte[] stored = ReadAt(source, entry.Offset, entry.Stored);
+            // Standard CRC32 is used in original-only synthetic archives. Actual
+            // local client archives use the raw CRC32 register (seed zero,
+            // no final inversion) on stored bytes. Accept only a verified mode.
+            bool standard = Crc(stored) == entry.Crc, native = Crc(stored, native: true) == entry.Crc;
+            Need(standard != native, "Stored texture CRC mode is invalid or ambiguous.");
+            byte[] original = entry.Compressed ? Inflate(stored, entry.Size) : stored;
+            Need(Shape(original) == shape, "Base texture layout mismatch.");
+            string prior = Sha(original);
+            replacement.Dds.AsSpan(DdsHeaderSize).CopyTo(original.AsSpan(DdsHeaderSize));
+            if (entry.Compressed)
+            {
+                byte[] packed = Deflate(original);
+                Need(Inflate(packed, original.Length).AsSpan().SequenceEqual(original), "Compressed replacement readback failed.");
+                long dest = outputLength; outputLength = checked(outputLength + packed.LongLength);
+                Need(outputLength <= ArchiveLimit && outputLength <= maxOutputBytes, "Materialized archive exceeds storage limit.");
+                byte[] metadata = new byte[17];
+                BinaryPrimitives.WriteUInt32LittleEndian(metadata, checked((uint)dest));
+                BinaryPrimitives.WriteUInt32LittleEndian(metadata.AsSpan(4), (uint)original.Length);
+                BinaryPrimitives.WriteUInt32LittleEndian(metadata.AsSpan(8), (uint)packed.Length);
+                metadata[12] = 1;
+                BinaryPrimitives.WriteUInt32LittleEndian(metadata.AsSpan(13), Crc(packed, native));
+                patches.Add(new(entry.Position, metadata));
+                patches.Add(new(dest, packed));
+                changes.Add(new(name, dest, original.Length, prior, Sha(original)));
+            }
+            else
+            {
+                byte[] crc = new byte[4]; BinaryPrimitives.WriteUInt32LittleEndian(crc, Crc(original, native));
+                patches.Add(new(entry.Position + 13, crc));
+                patches.Add(new(entry.Offset + DdsHeaderSize, original[DdsHeaderSize..]));
+                changes.Add(new(name, entry.Offset, original.Length, prior, Sha(original)));
+            }
+        }
+        Need(outputLength <= maxOutputBytes, "Materialized archive exceeds storage limit.");
+        source.Position = output.Position = 0; source.CopyTo(output);
+        foreach (var patch in patches) { output.Position = patch.Offset; output.Write(patch.Bytes); }
+        output.Flush();
+        Need(output.Length == outputLength, "Patched archive length mismatch.");
+        long cursor = 0;
+        foreach (var patch in patches.OrderBy(p => p.Offset))
+        {
+            Need(patch.Offset >= cursor && patch.Bytes.LongLength <= outputLength - patch.Offset, "Patches overlap or exceed bounds.");
+            if (cursor < source.Length) CompareUnchanged(source, output, cursor, Math.Min(patch.Offset, source.Length) - cursor);
+            else Need(patch.Offset == cursor, "Appended patches contain a gap.");
+            Need(ReadAt(output, patch.Offset, patch.Bytes.Length).AsSpan().SequenceEqual(patch.Bytes), "Patch verification failed.");
+            cursor = patch.Offset + patch.Bytes.LongLength;
+        }
+        if (cursor < source.Length) CompareUnchanged(source, output, cursor, source.Length - cursor);
+        else Need(cursor == outputLength, "Unexpected appended data.");
+        Need(Sha(source) == expectedBaseSha, "Base archive changed during materialization.");
+        return new(expectedBaseSha, Sha(output), output.Length, changes.AsReadOnly());
+    }
+}

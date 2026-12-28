@@ -127,12 +127,16 @@ works today:
 * Telling an *unmodified* client to do something through messages the server already speaks (for example
   `MSG_START_CLIENT_PROCESS` for a script the client already has).
 
-What it **cannot** do yet: ship new client content. Declared `wad` and `spiraldb` assets are validated and planned
-(`--plan-assets`) but not written into or served as client archives; there is no installer that puts a Lua script or
-GUI layout in the player's game. A feature that needs a new client script, GUI layout or model needs that client
-asset delivery (planned, see [next-milestone.md](next-milestone.md)) and cannot be completed by a server mod alone.
-Write such a mod so its server half degrades cleanly without the client half, and say in your README which client
-files it expects. Never redistribute game files in a mod.
+For existing textures, the original-data pack and conflict-free stage can now
+materialize a complete local BYOD archive with matching DDS replacements.
+The local source remains unchanged and the output is never installed
+automatically. See [client texture materialization](client-compatibility.md#complete-local-texture-modified-wad).
+
+What is not supported yet: injecting client code, installing new Lua scripts,
+GUI layouts, models or independent worlds, or claiming that the original
+game renders the new texture before native testing. Author server-side
+features so they degrade cleanly without unavailable client features.
+Never redistribute the resulting BYOD archive or base game files.
 
 ## 3. Entrypoint
 

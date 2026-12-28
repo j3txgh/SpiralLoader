@@ -92,7 +92,7 @@ This source-only verification does not start a server or modify the original gam
 dotnet run --project src/SpiralLoader.Host -c Release -- --check --mod path\to\my-mod --imlight-api 1.2.0
 ```
 
-SpiralLoader mods are server-side. Delivering new client scripts, GUI or archives is not implemented; see [the authoring guide](docs/mod-authoring.md#what-a-mod-can-do-today-server-side-versus-client-assets).
+SpiralLoader managed code mods are server-side. Complete local BYOD texture-modified WAD output is implemented; installing new client scripts, GUI or code is not implemented; see [the authoring guide](docs/mod-authoring.md#what-a-mod-can-do-today-server-side-versus-client-assets).
 
 ## Verification status
 
@@ -127,3 +127,4 @@ Open **Edit pack details** in the Packs view to load, edit and save display meta
 In the WAD view, open **Inspect staged resource**, filter the original entries for the selected archive target and inspect one of them. For original staged resources, `inspect-original <profile> <target> <entry> [expected-revision]` reports an exact verified resource winner and bounded PNG/DDS texture header information, including dimensions and mip count. This is header inspection only, not a full image decoder or a client compatibility test.
 Open **Portable mod ZIP** in the Files view to export and verify a selected authored pack. Use `package-authored <id>` and `verify-authored-package <id>` to create and verify a local portable data-only mod ZIP. This preserves original resource entries and authored manifest metadata, refuses unrelated files, linked paths, archives, executables and overwrites, and never changes the profile, stage or installed game. Only distribute contents that you are entitled to redistribute.
 In **Portable mod ZIP**, choose a trusted local archive using **Browse local mod ZIP**, then select **Import local mod ZIP**. The CLI equivalent is `import-authored-package <absolute-zip>`. The workbench validates all entries and the manifest before writing, blocks path collisions, links, executable files and destination overwrites, and imports only into the authored workspace. It never enables or executes imported mods automatically.
+For a complete local client texture-modified archive, use [the BYOD texture materialization workflow](docs/client-compatibility.md#complete-local-texture-modified-wad). It produces a verified new archive, never changes the installed client, and contains local game data that must not be redistributed.
