@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Headless;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Styling;
+using Avalonia.Automation;
+using Avalonia.Skia;
+using Avalonia.Threading;
+using Avalonia.Interactivity;
+using Avalonia.Themes.Fluent;
+using System.Text.Json;
+
+namespace SpiralLoader.Workbench.Desktop;
+
+internal static class Program
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        if(args.Contains("--headless-check")||args.Contains("--headless-workflow")) {
+            AppBuilder.Configure<WorkbenchApp>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing=false }).SetupWithoutStarting();
+            var window=new MainWindow { Width=args.Contains("--wide")?1050:760, Height=args.Contains("--wide")?730:540 };
+            window.Show(); window.Measure(new Size(window.Width,window.Height)); window.Arrange(new Rect(0,0,window.Width,window.Height));
+            if(window.Content is not Grid || window.Bounds.Width<=0) throw new InvalidOperationException("Window layout did not initialize.");
+            int workflow=Array.IndexOf(args,"--headless-workflow");
+            if(workflow>=0) {
+                if(workflow+2>=args.Length) throw new ArgumentException("Headless workflow requires a new local workspace and first-party package directory.");
+                var demo=window.RunHeadlessWorkflow(args[workflow+1],args[workflow+2]);
+                var until=DateTime.UtcNow.AddMinutes(3);
+                while(!demo.IsCompleted&&DateTime.UtcNow<until) {
+                    Dispatcher.UIThread.RunJobs();
+                    Thread.Sleep(10);
+                }
+                if(!demo.IsCompleted) throw new IOException("Headless workflow timed out.");
+                demo.GetAwaiter().GetResult();
+            }
+            int capture=Array.IndexOf(args,"--capture");
+            if(capture>=0&&capture+1<args.Length) {
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick(1);
+                using var frame=window.CaptureRenderedFrame();
+                if(frame is null) throw new InvalidOperationException("No headless render frame.");
+                frame.Save(args[capture+1]);
+            }
+            window.Close(); Console.WriteLine("Workbench desktop headless layout initialized; no native window or game launched.");
+            return 0;
+        }
+        return AppBuilder.Configure<WorkbenchApp>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+    }
+}
+
+public sealed class WorkbenchApp:Application
+{
+    public override void Initialize() {
+        RequestedThemeVariant=ThemeVariant.Dark;
+        Styles.Add(new FluentTheme());
+    }
+    public override void OnFrameworkInitializationCompleted() {
+        if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.MainWindow=new MainWindow();
+        base.OnFrameworkInitializationCompleted();
+    }
+}
+
+internal sealed record PackageRow(string Id,string Version,bool Enabled,string Folder)
+{
+    public override string ToString()=> $"{Id}   {Version}   {(Enabled?"Enabled":"Disabled")}";
+}
+
+public sealed class MainWindow:Window
+{
+    readonly TextBox workspace=new(){Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"SpiralLoader Workbench"),Watermark="Workbench folder",MinWidth=220};
+    readonly TextBox profileName=new(){Watermark="New profile id",MinWidth=110};
+    readonly ComboBox profiles=new(){MinWidth=130,HorizontalAlignment=HorizontalAlignment.Stretch};
+    readonly ListBox mods=new(){MinHeight=48,Background=new SolidColorBrush(Color.Parse("#1C192A"))};
+    readonly TextBlock status=new(){Text="Choose or initialize a local workspace. Nothing starts automatically.",TextWrapping=TextWrapping.Wrap};
+    readonly TextBox details=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=48};
+    readonly List<Button> actions=[];
+    bool busy;
+    string? CurrentProfile=>profiles.SelectedItem as string;
+    PackageRow? CurrentMod=>mods.SelectedItem as PackageRow;
+    WorkbenchClient Client=>new(workspace.Text??"");
+
+    public MainWindow()
+    {
+        Title="SpiralLoader | Mod Workbench"; Width=1050;Height=730;MinWidth=740;MinHeight=520;
+        Background=new SolidColorBrush(Color.Parse("#181525"));
+        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result");
+        var root=new Grid{Margin=new Thickness(22),RowDefinitions=new RowDefinitions("Auto,Auto,*,Auto")};
+        var header=new StackPanel{Spacing=4};
+        header.Children.Add(new TextBlock{Text="SPIRALLOADER",FontSize=13,FontWeight=FontWeight.SemiBold,Foreground=new SolidColorBrush(Color.Parse("#C5A76A"))});
+        header.Children.Add(new TextBlock{Text="Mod workbench",FontSize=30,FontWeight=FontWeight.SemiBold});
+        header.Children.Add(new TextBlock{Text="Build profiles. Review packages. Stage and recover without changing the original game.",TextWrapping=TextWrapping.Wrap,Foreground=new SolidColorBrush(Color.Parse("#B8B2CA"))});
+        root.Children.Add(header);Grid.SetRow(header,0);
+        var workspaceRow=new Grid{Margin=new Thickness(0,18,0,14),ColumnDefinitions=new ColumnDefinitions("*,Auto,Auto,Auto"),ColumnSpacing=8};
+        workspaceRow.Children.Add(workspace);
+        AddGrid(workspaceRow,Button("Browse",BrowseWorkspace),1);
+        AddGrid(workspaceRow,Button("Initialize",()=>Action("Initialize",async()=>{await Client.Run("init");await RefreshProfiles();})),2);
+        AddGrid(workspaceRow,Button("Refresh",()=>Action("Refresh",RefreshProfiles)),3);
+        root.Children.Add(workspaceRow);Grid.SetRow(workspaceRow,1);
+
+        var work=new Grid{ColumnDefinitions=new ColumnDefinitions("260,*"),ColumnSpacing=14};
+        var sidebar=new StackPanel{Spacing=9,Margin=new Thickness(0,0,8,0)};
+        sidebar.Children.Add(Heading("Profiles"));sidebar.Children.Add(profiles);
+        var create=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),ColumnSpacing=6};create.Children.Add(profileName);
+        AddGrid(create,Button("Create",()=>Action("Create profile",async()=>{var name=profileName.Text??"";await Client.Run("create",name);await RefreshProfiles(name);})),1);
+        sidebar.Children.Add(create);
+        sidebar.Children.Add(new Separator());
+        sidebar.Children.Add(Heading("Profile actions"));
+        sidebar.Children.Add(Button("Verify plan",()=>ProfileAction("plan")));
+        sidebar.Children.Add(Button("Stage copy",()=>ProfileAction("stage")));
+        sidebar.Children.Add(Button("Stage status",()=>ProfileAction("stage-status")));
+        sidebar.Children.Add(Button("Export loader plan",()=>ProfileAction("stage-config")));
+        sidebar.Children.Add(Button("Undo profile change",()=>ProfileAction("rollback")));
+        sidebar.Children.Add(Button("Restore prior stage",()=>ProfileAction("stage-rollback")));
+        var sideScroll=new ScrollViewer{Content=sidebar,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
+        work.Children.Add(Card(sideScroll));
+        var main=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto,Auto,*"),RowSpacing=7};
+        var modHeading=Heading("Packages");main.Children.Add(modHeading);
+        main.Children.Add(mods);Grid.SetRow(mods,1);
+        var buttons=new WrapPanel{Orientation=Orientation.Horizontal};
+        foreach(var b in new[]{Button("Add folder",AddFolder),Button("Enable",()=>ModAction("enable")),Button("Disable",()=>ModAction("disable")),Button("Remove",()=>ModAction("remove"))}) {
+            b.Margin=new Thickness(0,0,6,6);buttons.Children.Add(b);
+        }
+        main.Children.Add(buttons);Grid.SetRow(buttons,2);
+        var dh=Heading("Latest result");main.Children.Add(dh);Grid.SetRow(dh,3);
+        main.Children.Add(details);Grid.SetRow(details,4);
+        AddGrid(work,Card(main),1);
+        root.Children.Add(work);Grid.SetRow(work,2);
+        var footer=new StackPanel{Spacing=5,Margin=new Thickness(0,14,0,0)};
+        footer.Children.Add(status);
+        footer.Children.Add(new TextBlock{Text="Local only · No game, server, or mod process is launched by this workbench.",Foreground=new SolidColorBrush(Color.Parse("#B8B2CA")),FontSize=12,TextWrapping=TextWrapping.Wrap});
+        root.Children.Add(footer);Grid.SetRow(footer,3);
+        Content=root;
+        profiles.SelectionChanged+=async (_,_)=>{if(!busy&&CurrentProfile!=null) await Action("Read profile",RefreshMods);};
+    }
+    static TextBlock Heading(string text)=>new(){Text=text,FontSize=17,FontWeight=FontWeight.SemiBold};
+    static Border Card(Control content)=>new(){Child=content,Padding=new Thickness(14),CornerRadius=new CornerRadius(10),Background=new SolidColorBrush(Color.Parse("#282337")),BorderBrush=new SolidColorBrush(Color.Parse("#40354F")),BorderThickness=new Thickness(1)};
+    static void AddGrid(Grid grid,Control child,int column){grid.Children.Add(child);Grid.SetColumn(child,column);}
+    Button Button(string text,Func<Task> execute) {
+        var button=new Button{Content=text,HorizontalAlignment=HorizontalAlignment.Stretch};
+        button.Click+=async (_,_)=>await execute();actions.Add(button);return button;
+    }
+    async Task Action(string label,Func<Task> execute) {
+        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;
+        status.Text=label+"…";
+        try{await execute();status.Text=label+" complete.";}
+        catch(Exception e){status.Text=label+" failed. "+e.Message;details.Text=e.Message;}
+        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;}
+    }
+    async Task BrowseWorkspace() {
+        var chosen=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose an existing workbench workspace",AllowMultiple=false});
+        if(chosen.Count==1&&chosen[0].TryGetLocalPath() is string path) workspace.Text=path;
+    }
+    async Task RefreshProfiles()=>await RefreshProfiles(CurrentProfile);
+    async Task RefreshProfiles(string? preferred) {
+        var result=await Client.Run("list");
+        var values=result.EnumerateArray().Select(x=>x.GetString()!).ToArray();
+        profiles.ItemsSource=values;
+        profiles.SelectedItem=values.Contains(preferred??"")?preferred:values.FirstOrDefault();
+        await RefreshMods();
+    }
+    async Task RefreshMods() {
+        if(CurrentProfile is not string profile){mods.ItemsSource=Array.Empty<PackageRow>();return;}
+        var result=await Client.Run("show",profile);
+        mods.ItemsSource=result.GetProperty("Current").EnumerateArray().Select(x=>new PackageRow(x.GetProperty("Id").GetString()!,x.GetProperty("Version").GetString()!,x.GetProperty("Enabled").GetBoolean(),x.GetProperty("Folder").GetString()!)).ToArray();
+    }
+    async Task ProfileAction(string command)=>await Action(command,async()=>{
+        if(CurrentProfile is not string profile)throw new InvalidOperationException("Select a profile.");
+        var result=await Client.Run(command,profile);details.Text=result.ToString();await RefreshMods();
+    });
+    async Task ModAction(string command)=>await Action(command,async()=>{
+        if(CurrentProfile is not string profile||CurrentMod is not PackageRow mod)throw new InvalidOperationException("Select a package.");
+        var result=await Client.Run(command,profile,mod.Id);details.Text=result.ToString();await RefreshMods();
+    });
+    async Task ClickHeadless(string label) {
+        var button=actions.Single(b=>b.Content?.ToString()==label);
+        button.RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+        while(busy) await Task.Delay(10);
+        if(status.Text?.Contains("failed",StringComparison.OrdinalIgnoreCase)==true)
+            throw new IOException(status.Text);
+    }
+
+    internal async Task RunHeadlessWorkflow(string path,string package) {
+        workspace.Text=path;
+        await ClickHeadless("Initialize");
+        profileName.Text="demo-profile"; await ClickHeadless("Create");
+        if(CurrentProfile!="demo-profile") throw new IOException("Profile selection failed.");
+        await AddFolderPath("demo-profile",package);
+        if(status.Text?.Contains("failed",StringComparison.OrdinalIgnoreCase)==true) throw new IOException(status.Text);
+        mods.SelectedIndex=0;
+        await ClickHeadless("Enable");
+        var row=(mods.ItemsSource as PackageRow[])?.Single();
+        if(row?.Enabled!=true) throw new IOException("UI did not refresh enabled package.");
+        await ClickHeadless("Stage copy");
+        using var staged=JsonDocument.Parse(details.Text??"");
+        var rev=staged.RootElement.GetProperty("revision").GetString();
+        await ClickHeadless("Export loader plan");
+        using(var config=JsonDocument.Parse(details.Text??""))
+            if(config.RootElement.GetProperty("plan").GetProperty("settings").GetProperty("Enabled").GetString()!="false")
+                throw new IOException("Loader plan was not disabled.");
+        mods.SelectedIndex=0;
+        await ClickHeadless("Disable"); await ClickHeadless("Stage copy");
+        using(var empty=JsonDocument.Parse(details.Text??""))
+            if(empty.RootElement.GetProperty("packageCount").GetInt32()!=0) throw new IOException("Empty stage not selected.");
+        await ClickHeadless("Restore prior stage");
+        using(var restored=JsonDocument.Parse(details.Text??""))
+            if(restored.RootElement.GetProperty("revision").GetString()!=rev) throw new IOException("Restore prior stage failed.");
+        await ClickHeadless("Undo profile change");
+        Console.WriteLine("Workbench desktop buttons, actual bundled CLI, stage plan, disable and rollback passed headlessly.");
+    }
+
+    Task AddFolderPath(string profile,string path)=>Action("Add package",async()=>{
+        var result=await Client.Run("add",profile,path);details.Text=result.ToString();await RefreshMods();
+    });
+    async Task AddFolder() {
+        if(CurrentProfile is not string profile){status.Text="Select a profile first.";return;}
+        var chosen=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose a mod package folder",AllowMultiple=false});
+        if(chosen.Count!=1||chosen[0].TryGetLocalPath() is not string path)return;
+        await AddFolderPath(profile,path);
+    }
+}

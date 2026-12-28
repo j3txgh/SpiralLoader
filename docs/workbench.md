@@ -2,6 +2,10 @@
 
 The workbench is a local, data-only tool for mod authors and players preparing an isolated private-server profile. It uses the same public manifest parser and semantic version/range types as the loader. It does not execute packages, start or modify a server, launch the original gameplay client, or distribute game files.
 
+## Desktop
+
+Run `pwsh -File .\Launch-Workbench.ps1` from the checkout for the Avalonia desktop workbench. It uses the bundled CLI and the same profile/staging operations; all package loading is data-only. Use `-CheckOnly` to build and check the headless layout without opening desktop windows. Initialize a new folder or browse to an existing workbench, select/create a profile, add a reviewed package folder, then enable, stage and export a disabled loader plan. The profile and stage restore buttons are distinct. The desktop has no live-server or game launch action.
+
 ## First profile
 
 Build the solution or run:
