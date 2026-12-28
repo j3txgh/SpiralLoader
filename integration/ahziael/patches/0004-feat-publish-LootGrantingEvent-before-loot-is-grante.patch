@@ -1,0 +1,41 @@
+From 7354fc58cb5f4e9efbc64bcf7fe459464be0f3e3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 19 Oct 2026 05:26:14 +0000
+Subject: [PATCH 04/13] feat: publish LootGrantingEvent before loot is granted
+
+Mods can change rolled rewards (items, gold, experience) before
+LootGranter grants and displays them. Skipped entirely when nothing
+subscribes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/Imlight.CoreLib/Game/DropTables/LootGranter.cs | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/Imlight.CoreLib/Game/DropTables/LootGranter.cs b/src/Imlight.CoreLib/Game/DropTables/LootGranter.cs
+index 55861ab92..e8cbd6e5c 100644
+--- a/src/Imlight.CoreLib/Game/DropTables/LootGranter.cs
++++ b/src/Imlight.CoreLib/Game/DropTables/LootGranter.cs
+@@ -55,6 +55,7 @@ using Imcodec.Types;
+ using Imlight.Common;
+ using Imlight.CoreLib.Game.Bank;
+ using Imlight.CoreLib.Game.Spells;
++using Imlight.CoreLib.Modding;
+ using Imlight.CoreLib.Shared.Packets;
+ using Imlight.CoreLib.Shared.Resources;
+ using Imlight.CoreLib.WizardData.Collections;
+@@ -114,6 +115,11 @@ public static class LootGranter {
+             results.ExperienceAmount = (int) (results.ExperienceAmount * xpScale);
+         }
+ 
++        // Mods may change the rolled rewards (items, gold, experience) before anything is granted.
++        if (ImlightModding.Events.HasSubscribers<LootGrantingEvent>()) {
++            ImlightModding.Events.Publish(new LootGrantingEvent(playerActor, wizard, results));
++        }
++
+         UpdateWizardGold(playerActor, wizard, results.GoldAmount);
+         UpdateWizardXP(playerActor, results.ExperienceAmount);
+         UpdateWizardTP(playerActor, wizard, results.TrainingPoints);
+-- 
+2.53.0.windows.2
+

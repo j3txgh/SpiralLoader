@@ -1,5 +1,7 @@
 # SpiralLoader architecture
 
+> Active integration target: Ahziael. Imlight-named public types, internal source paths, and manifest IDs below remain for compatibility. Historical upstream tests no longer define supported targets.
+
 SpiralLoader plays the role Fabric plays for Minecraft: a small loader, a stable public API, and a maintained
 set of hook points in the game server. Mods are separately compiled .NET assemblies plus data, described by a
 manifest, loaded once at server start.
@@ -30,8 +32,8 @@ manifest, loaded once at server start.
 | `SpiralLoader.Imlight` | Runtime | Imlight bootstrap. **No Imlight references**: Imlight passes its INI section, identity and a log delegate in, so this is fully testable without Imlight. |
 | `SpiralLoader.Host` | Runtime | Headless host for development and CI; boots mods the same way the Imlight bootstrap does; `--check` is the developer compatibility check. |
 | `tools/SpiralLoader.ApiSurface` | nothing | Prints and compares public API surfaces; its describer is also linked into the tests and the Imlight verify harness. Baselines live in `api-baseline/`. |
-| `integration/imlight/patches` | — | The patch series that adds hook points to Imlight (applied with `git am`). |
-| `integration/imlight/verify` | Imlight.Common, SpiralLoader.Imlight | Compiles the real patched Director against stubs and boots it. |
+| `integration/ahziael/patches` | — | Active Ahziael source patches (applied with `git am`). |
+| `integration/imlight/verify` | Imlight.Common, SpiralLoader.Imlight | Historical upstream integration harness, not active support. |
 
 ## Load pipeline (`ModHost.Load`)
 

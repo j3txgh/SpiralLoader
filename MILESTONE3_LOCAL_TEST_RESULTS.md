@@ -1,5 +1,7 @@
 # Milestone 3 Windows integration test results
 
+> **Support update:** Historical upstream Imlight evidence. The current supported server is Ahziael; these older results are preserved for reference, not current acceptance. See [active integration](integration/ahziael/README.md).
+
 **Integration result: pass for the server-side 1.2.0 `ModMessageService` bridge.** Full patched Release builds, separately compiled external-mod builds, generated message-type checks, actual-assembly synthetic dispatch, and isolated Director startup passed. A complete Wizard101 client gameplay session and client-side round trip were not run because no separate safe client setup was available. The installed client was not launched or modified.
 
 The tested SpiralLoader integration commit was `e35ba3f` with the Windows verification corrections from `e56ecdb`.

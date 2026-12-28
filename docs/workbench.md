@@ -1,5 +1,7 @@
 # SpiralLoader Workbench
 
+> Supported server target: [Ahziael](https://github.com/Niduus/Imlight). See [the active pinned integration](../integration/ahziael/README.md). The existing manifest dependency key and bootstrap identifiers remain compatible.
+
 The workbench is a local, data-only tool for mod authors and players preparing an isolated private-server profile. It uses the same public manifest parser and semantic version/range types as the loader. It does not execute packages, start or modify a server, launch the original gameplay client, or distribute game files.
 
 ## Desktop

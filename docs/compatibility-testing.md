@@ -1,5 +1,7 @@
 # Testing your mod's compatibility
 
+> **Support update:** Ahziael (Niduus/Imlight) is the only actively supported server. Existing Imlight-named API types, manifest IDs, and `--imlight-api` remain for mod compatibility; older upstream harness evidence is historical. See [active integration](../integration/ahziael/README.md).
+
 You can check that a mod loads, initializes, shuts down and reports problems properly **without Wizard101 files,
 without an Imlight checkout and without a game client**, using the headless host:
 
@@ -96,16 +98,9 @@ fails if a test named here is renamed or removed.
 | The `--check` command | Exit codes, verdict, simulated `imlight` built-in, `--mod` / `--disable` / `--warnings-as-errors` | `ExternalModCompatibilityTests.CheckCommandReportsFailuresWithCodesAndFixesAndDisablingMakesItPass`, `ExternalModCompatibilityTests.CheckCommandExplainsAFolderThatIsNotAModAndAnEmptyModsDirectory`, `ExternalModCompatibilityTests.CheckCommandCanTreatWarningsAsFailures` |
 | Public API and diagnostic code regressions | Removed or changed members fail; additions require a baseline update; every code is documented and has a hint | `ApiCompatibilityTests.ApiSurfaceMatchesTheNewestBaselineExactly`, `ApiCompatibilityTests.ApiSurfaceKeepsEverythingEveryRecordedBaselineHad`, `ApiCompatibilityTests.DiagnosticCodesNeverDisappearOrChange`, `ApiCompatibilityTests.EveryDiagnosticCodeIsDocumentedAndEveryProblemCodeHasAdvice`, `ApiCompatibilityTests.SurfaceDiffNoticesRemovedChangedAndAddedMembers` |
 
-### Scenarios that need Imlight
+### Scenarios that need Ahziael
 
-Anything involving Imlight's own types goes through the existing Imlight verification harness
-(`integration/imlight/verify`, see [integration/imlight/README.md](../integration/imlight/README.md)), on both
-supported revisions: it compiles the real patched Director and session plumbing against stubs, boots `Program.Main`,
-and asserts the output. Compatibility lines it asserts: the integration API a mod can see is `1.2.0`; a data-only mod
-requiring `^1.3.0` is rejected with `dependency.version_mismatch` and doesn't affect the others; with that mod
-disabled the Director starts under the `Abort` policy; the public surface of `Imlight.CoreLib.Modding` equals
-`api-baseline/1.2.0/Imlight.CoreLib.Modding.txt`.
-
+The active source patch replay uses the pinned Ahziael QA revision and exact reviewed tree. Local actual Release server builds and strict public API comparison are recorded in [Ahziael integration](../integration/ahziael/README.md). The existing upstream Imlight fixture harness remains historical and its successful runs do not establish current Ahziael runtime behavior. Actual private gameplay testing remains a separate milestone.
 ## The prebuilt fixture
 
 `tests/SpiralLoader.Tests/Prebuilt/api-0.1.0/api-tour/` is a **committed binary**: a mod compiled once against
@@ -132,6 +127,5 @@ The fixture contains no game data, only original code under the repository's lic
 dotnet test SpiralLoader.sln                                   # everything
 dotnet test SpiralLoader.sln --filter FullyQualifiedName~ExternalModCompatibilityTests
 dotnet test SpiralLoader.sln --filter "Category!=ExternalBuild"   # skip the test that runs `dotnet build` on the template
-integration/imlight/verify/verify-patch.sh                       # Imlight side, pinned revision
-IMLIGHT_COMMIT=2a16010e59b95cc449d8e21542fbf38440e06bcf integration/imlight/verify/verify-patch.sh
+pwsh integration/ahziael/Setup-Ahziael.ps1 -NoSubmodules         # exact source replay
 ```

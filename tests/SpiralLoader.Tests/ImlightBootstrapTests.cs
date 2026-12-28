@@ -10,14 +10,14 @@ namespace SpiralLoader.Tests;
 
 public sealed class ImlightBootstrapTests {
 
-    private const string Commit = "b07987168fcfa2d123a5d78df90ca0c76405e427";
+    private const string Commit = "fd9cde3d8ff6f9192e48483753dcc208ac156f63";
 
     [Fact]
-    public void MissingSectionMeansEnabledWithDefaults() {
+    public void MissingSectionMeansDisabledWithDefaults() {
         var settings = ImlightLoaderSettings.Parse(null, out var warnings);
 
         Assert.Empty(warnings);
-        Assert.True(settings.Enabled);
+        Assert.False(settings.Enabled);
         Assert.Equal("mods", settings.ModsDirectory);
         Assert.Equal(ModFailurePolicy.AbortStartup, settings.FailurePolicy);
         Assert.Equal(CompatibilityMode.Strict, settings.CompatibilityMode);
@@ -57,11 +57,26 @@ public sealed class ImlightBootstrapTests {
             ["Typo"] = "1",
         }, out var warnings);
 
-        Assert.True(settings.Enabled);
+        Assert.False(settings.Enabled);
         Assert.Equal(ModFailurePolicy.AbortStartup, settings.FailurePolicy);
         Assert.Equal(3, warnings.Count);
     }
 
+    [Fact]
+    public void ExistingConfigWithoutOptInDoesNotLoadMods() {
+        using var workspace = new ModWorkspace();
+        workspace.AddDataMod("must-not-load");
+        bool declared = false;
+        var host = ImlightModLoader.Start(new ImlightLoaderOptions {
+            BaseDirectory = Path.GetDirectoryName(workspace.ModsDirectory)!,
+            IntegrationApiVersion = "1.2.0",
+            Log = (_, _, _, _) => { },
+            DeclareRegistries = _ => declared = true,
+            RegisterProcessExit = false,
+        });
+        Assert.Null(host);
+        Assert.False(declared);
+    }
     [Fact]
     public void DisabledLoaderReturnsNull() {
         var log = new ConcurrentQueue<string>();
@@ -90,7 +105,7 @@ public sealed class ImlightBootstrapTests {
 
         var host = ImlightModLoader.Start(new ImlightLoaderOptions {
             BaseDirectory = baseDirectory,
-            Settings = new Dictionary<string, string>(),
+            Settings = new Dictionary<string, string> { ["Enabled"] = "true" },
             IntegrationApiVersion = "1.0.0",
             ImlightCommit = Commit,
             ClientRevision = " r806919.Wizard_1_610 ",
@@ -124,7 +139,7 @@ public sealed class ImlightBootstrapTests {
         });
         var options = new ImlightLoaderOptions {
             BaseDirectory = Path.GetDirectoryName(workspace.ModsDirectory)!,
-            Settings = new Dictionary<string, string> { ["FailurePolicy"] = "Continue" },
+            Settings = new Dictionary<string, string> { ["Enabled"] = "true", ["FailurePolicy"] = "Continue" },
             IntegrationApiVersion = integrationVersion,
             Log = (_, _, _, _) => { },
             RegisterProcessExit = false,
@@ -146,6 +161,7 @@ public sealed class ImlightBootstrapTests {
 
         Assert.Throws<ModLoadException>(() => ImlightModLoader.Start(new ImlightLoaderOptions {
             BaseDirectory = Path.GetDirectoryName(workspace.ModsDirectory)!,
+            Settings = new Dictionary<string, string> { ["Enabled"] = "true" },
             IntegrationApiVersion = "1.0.0",
             Log = (_, _, _, _) => { },
             RegisterProcessExit = false,
@@ -157,6 +173,7 @@ public sealed class ImlightBootstrapTests {
         using var empty = new TempDirectory();
         var host = ImlightModLoader.Start(new ImlightLoaderOptions {
             BaseDirectory = empty.Path,
+            Settings = new Dictionary<string, string> { ["Enabled"] = "true" },
             IntegrationApiVersion = "1.0.0",
             Log = (_, _, _, _) => { },
             RegisterProcessExit = false,

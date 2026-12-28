@@ -1,5 +1,7 @@
 # Imlight integration and modding compatibility research
 
+> **Support update:** Historical upstream Imlight evidence. The current supported server is Ahziael; these older results are preserved for reference, not current acceptance. See [active integration](../integration/ahziael/README.md).
+
 Audited 2026-10-19. Every statement here was checked against the source trees named below; line references
 drift, so search for the quoted identifiers.
 

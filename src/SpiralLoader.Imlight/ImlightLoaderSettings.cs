@@ -5,12 +5,12 @@ namespace SpiralLoader.Imlight;
 
 /// <summary>
 /// The <c>[SpiralLoader]</c> section of <c>Imlight.ini</c>. Every key is optional; a missing section means
-/// "enabled with defaults", which with no <c>mods</c> directory behaves exactly like unmodded Imlight.
+/// "disabled with defaults", so an existing Ahziael config cannot accidentally activate mods.
 /// </summary>
 /// <remarks>
 /// <code>
 /// [SpiralLoader]
-/// Enabled = true
+/// Enabled = false
 /// ModsDirectory = mods
 /// DataDirectory = moddata
 /// ConfigDirectory = Config/mods
@@ -25,7 +25,7 @@ namespace SpiralLoader.Imlight;
 /// </remarks>
 public sealed class ImlightLoaderSettings {
 
-    public bool Enabled { get; init; } = true;
+    public bool Enabled { get; init; } = false;
 
     public string ModsDirectory { get; init; } = "mods";
 

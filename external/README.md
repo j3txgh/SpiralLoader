@@ -1,5 +1,1 @@
-# external/
-
-Local checkouts of third-party repositories (for example `Imlight`, created by
-`integration/imlight/setup-imlight.sh`). Everything here except this README and the
-`Directory.Build.*` barrier files is git-ignored. Never commit Wizard101 client data.
+Local external source checkouts only, except tracked MSBuild barrier files. The actively supported checkout is Ahziael, prepared by `integration/ahziael/Setup-Ahziael.ps1`. Old upstream Imlight directories may remain as historical evidence. Never commit game assets, Imcodec generated inputs, server databases, credentials or build output. The MSBuild barrier prevents inheriting SpiralLoader settings into third-party source builds.

@@ -1,5 +1,7 @@
 # Milestone 4 Windows verification handoff
 
+> **Support update:** Historical upstream Imlight evidence. The current supported server is Ahziael; these older results are preserved for reference, not current acceptance. See [active integration](../integration/ahziael/README.md).
+
 Audience: the person or agent who runs the Windows verification for the Milestone 4 pull request (public API
 compatibility and developer reliability). Linux results for everything below are in the pull request description;
 this checklist is for the things Linux could not show. It needs no Wizard101 client, and nothing here may add client

@@ -1,5 +1,7 @@
 # API compatibility contracts
 
+> **Support update:** Ahziael (Niduus/Imlight) is the only actively supported server. Existing Imlight-named API types, manifest IDs, and `--imlight-api` remain for mod compatibility; older upstream harness evidence is historical. See [active integration](../integration/ahziael/README.md).
+
 This page says what a separately compiled mod may rely on, what counts as a compatible or a breaking change, and
 how the project checks itself against its own promises. SpiralLoader is experimental software. Nothing here says
 the API is frozen or production-stable: it says what the project tries to keep stable, and gives the tools to notice
@@ -79,7 +81,7 @@ preferred way to add behaviour to an interface mods implement (`ISpiralMod.Shutd
 A mod that uses a hook declares the minor version that introduced it (`"imlight": "^1.2.0"`). On a server patched to
 an older integration API the mod is rejected with `dependency.version_mismatch` at startup instead of failing at run
 time. The patched Director bumps `ImlightModding.IntegrationApiVersion` in the same patch series that changes the
-surface (see [integration/imlight/README.md](../integration/imlight/README.md)).
+surface (see [Ahziael integration](../integration/ahziael/README.md)).
 
 ### Binary and source compatibility
 
@@ -100,7 +102,7 @@ shipped as SpiralLoader API `0.1.0` with Imlight integration API `1.2.0`.
 | File | Contents | Checked by |
 | --- | --- | --- |
 | `SpiralLoader.Api.txt` | public surface of `SpiralLoader.Api.dll` | `ApiCompatibilityTests` (exact match with the newest baseline; nothing removed or changed relative to *every* baseline) |
-| `Imlight.CoreLib.Modding.txt` | public surface of the real patched `Imlight.CoreLib.Modding` sources, as compiled by the Imlight verify harness. The member count (`VERIFY: imlight-api members=N`) is asserted from `integration/imlight/verify/expected-output.txt` | `verify-patch.sh` / `Verify-Patch.ps1`, on both supported Imlight revisions. On a machine with a full patched Imlight build the same file is meant to be checked against the real `Imlight.CoreLib.dll` (not yet run: see the Windows handoff): `ApiSurface check Imlight.CoreLib.dll api-baseline/1.2.0/Imlight.CoreLib.Modding.txt --namespace Imlight.CoreLib.Modding` |
+| `Imlight.CoreLib.Modding.txt` | public surface of the real patched `Imlight.CoreLib.Modding` sources, as compiled by the Imlight verify harness. The member count (`VERIFY: imlight-api members=N`) is asserted from `integration/imlight/verify/expected-output.txt` | `verify-patch.sh` / `Verify-Patch.ps1`, on the historical Imlight revisions. The current Ahziael QA migration checked the same baseline against the real `Imlight.CoreLib.dll` (exact strict match on the pinned QA build): `ApiSurface check Imlight.CoreLib.dll api-baseline/1.2.0/Imlight.CoreLib.Modding.txt --namespace Imlight.CoreLib.Modding` |
 | `DiagnosticCodes.txt` | every diagnostic code released with that set | `ApiCompatibilityTests` (no code may disappear or change; additions must be documented and have a hint) |
 
 What a failing check means:

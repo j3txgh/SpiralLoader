@@ -1,5 +1,7 @@
 # Writing a SpiralLoader mod
 
+> **Support update:** Ahziael (Niduus/Imlight) is the only actively supported server. Existing Imlight-named API types, manifest IDs, and `--imlight-api` remain for mod compatibility; older upstream harness evidence is historical. See [active integration](../integration/ahziael/README.md).
+
 A mod is a folder containing `spiralmod.json` and, optionally, assemblies and data. Install it by copying the
 folder into the server's `mods/` directory and restarting the server.
 

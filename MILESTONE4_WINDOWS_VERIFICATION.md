@@ -1,5 +1,7 @@
 # Milestone 4 Windows Verification
 
+> **Support update:** Historical upstream Imlight evidence. The current supported server is Ahziael; these older results are preserved for reference, not current acceptance. See [active integration](integration/ahziael/README.md).
+
 ## Result
 
 **NOT READY TO MERGE until the verification fixes in the separate integration follow-up are incorporated.**

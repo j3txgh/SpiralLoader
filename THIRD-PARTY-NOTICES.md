@@ -4,7 +4,7 @@ SpiralLoader's original code, tests, examples, and documentation are offered und
 
 ## Imlight patch series
 
-`integration/imlight/patches/` contains patches for [Revive101/Imlight](https://github.com/Revive101/Imlight), an AGPL-3.0 project. The patch files preserve upstream copyright and license notices present in the modified source. When applying or redistributing the resulting Imlight source, retain the notices and comply with the applicable Imlight license. SpiralLoader does not claim ownership of upstream Imlight code.
+`integration/imlight/patches/` contains active patches for [Ahziael (Niduus/Imlight)](https://github.com/Niduus/Imlight), an AGPL-3.0 project, and historical patches for [Revive101/Imlight](https://github.com/Revive101/Imlight). The patch files preserve upstream copyright and license notices present in the modified source. When applying or redistributing the resulting Imlight source, retain the notices and comply with the applicable Imlight license. SpiralLoader does not claim ownership of upstream Imlight code.
 
 ## Dependencies
 

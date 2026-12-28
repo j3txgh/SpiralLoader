@@ -1,5 +1,7 @@
 # Imlight integration
 
+> **Historical reference, no longer a supported integration target.** Active development and setup target [Ahziael](../ahziael/README.md) only. The following evidence and scripts describe the prior upstream integration.
+
 SpiralLoader integrates with [Imlight](https://github.com/Revive101/Imlight) through a maintained **patch
 series** applied with `git am`, rather than runtime IL patching or source string replacement. Patches carry
 context and blob ids, fail loudly when upstream moves, and can be rebased with Git's normal tools.
