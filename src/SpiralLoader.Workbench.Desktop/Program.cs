@@ -111,6 +111,7 @@ public sealed class MainWindow:Window
     readonly TabControl taskPages=new(){HorizontalAlignment=HorizontalAlignment.Stretch};
     readonly Dictionary<Button,TabItem> actionPages=[];
     readonly Dictionary<Button,Expander> actionExpanders=[];
+    JsonElement? latestResult;
     bool busy;
     string? CurrentProfile=>profiles.SelectedItem as string;
     PackageRow? CurrentMod=>mods.SelectedItem as PackageRow;
@@ -224,6 +225,7 @@ public sealed class MainWindow:Window
         archivePanel.Children.Add(wadFile);archivePanel.Children.Add(Button("Browse WAD",BrowseWad));
         archivePanel.Children.Add(wadSearch);archivePanel.Children.Add(Button("Search archive",()=>InspectWadPage(false)));
         archivePanel.Children.Add(Button("Next archive page",()=>InspectWadPage(true)));
+        archivePanel.Children.Add(Button("Use selected entry name",UseDirectoryEntryName));
         archivePanel.Children.Add(Button("Check staged targets",()=>Action("Check staged archive targets",async()=>{
             if(CurrentProfile is not string profile||stagedWadTargets.SelectedItem is not string target||
                 wadTargetWorkspace!=workspace.Text||wadTargetProfile!=profile)
@@ -264,7 +266,7 @@ public sealed class MainWindow:Window
         footer.Children.Add(new TextBlock{Text="Local only · No game, server, or mod process is launched by this workbench.",Foreground=new SolidColorBrush(Color.Parse("#B8B2CA")),FontSize=12,TextWrapping=TextWrapping.Wrap});
         root.Children.Add(footer);Grid.SetRow(footer,4);
         Content=root;
-        workspace.TextChanged+=(_,_)=>{ClearWadTargets();authoredPacks.ItemsSource=Array.Empty<string>();authoredPacks.SelectedItem=null;resourceId.Text="";profiles.ItemsSource=Array.Empty<string>();profiles.SelectedItem=null;mods.ItemsSource=Array.Empty<PackageRow>();};
+        workspace.TextChanged+=(_,_)=>{latestResult=null;ClearWadTargets();authoredPacks.ItemsSource=Array.Empty<string>();authoredPacks.SelectedItem=null;resourceId.Text="";profiles.ItemsSource=Array.Empty<string>();profiles.SelectedItem=null;mods.ItemsSource=Array.Empty<PackageRow>();};
         resourceId.TextChanged+=(_,_)=>activeAuthorPack.Text=string.IsNullOrWhiteSpace(resourceId.Text)?"No pack selected":"Pack: "+resourceId.Text;
         stagedWadTargets.SelectionChanged+=(_,_)=>RefreshStagedEntries();
         stagedEntryFilter.TextChanged+=(_,_)=>RefreshStagedEntries();
@@ -284,16 +286,34 @@ public sealed class MainWindow:Window
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(WorkbenchCommandException e) when(e.Result is JsonElement result) {status.Text=label+" failed. "+e.Message;PresentResult(result);}
-        catch(Exception e){status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
+        catch(Exception e){latestResult=null;status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
         finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;portableZip.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;}
     }
     void PresentResult(JsonElement result) {
-        details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
+        latestResult=result.Clone();details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
     }
     async Task BrowseWorkspace() {
         var chosen=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose an existing workbench workspace",AllowMultiple=false});
         if(chosen.Count==1&&chosen[0].TryGetLocalPath() is string path) workspace.Text=path;
     }
+    async Task UseDirectoryEntryName()=>await Action("Use selected entry name",async()=>{
+        if(latestResult is not JsonElement result||!result.TryGetProperty("matched",out _)||wadFile.Text!=previousWad||
+            resultRows.SelectedIndex<0)
+            throw new InvalidOperationException("Search a local archive and select an entry from the results.");
+        if(result.GetProperty("ambiguousNames").GetInt32()!=0)
+            throw new InvalidOperationException("The local archive directory has ambiguous names; choose an unambiguous reference.");
+        var entries=result.GetProperty("entries");int selected=resultRows.SelectedIndex;
+        if(selected>=entries.GetArrayLength()||!entries[selected].GetProperty("safeRelativePath").GetBoolean())
+            throw new InvalidOperationException("The selected archive entry is not a safe relative path.");
+        if(string.IsNullOrWhiteSpace(resourceId.Text))throw new InvalidOperationException("Choose your authored pack in Packs first.");
+        var pack=await Client.Run("read-authored",resourceId.Text);
+        string? target=pack.GetProperty("target").GetString();
+        if(string.IsNullOrEmpty(target)||!string.Equals(Path.GetFileName(target),Path.GetFileName(wadFile.Text),StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The authored pack target does not match the selected archive filename.");
+        originalEntry.Text=entries[selected].GetProperty("entry").GetString()!.Replace('\\','/');
+        taskPages.SelectedIndex=2;
+        resultHeadline.Text="Entry name selected. Choose your own original file in Files.";
+    });
     async Task LoadMetadata()=>await Action("Load pack details",async()=>{
         metadataWorkspace=metadataId=metadataHash=null;
         var result=await Client.Run("read-authored",resourceId.Text??"");
@@ -511,6 +531,8 @@ public sealed class MainWindow:Window
         if(archive!=null) {
             wadFile.Text=archive;wadSearch.Text=".dds";await ClickHeadless("Search archive");
             using(var firstPage=JsonDocument.Parse(details.Text??"")) if(firstPage.RootElement.GetProperty("entries").GetArrayLength()!=200||(resultRows.ItemsSource as string[])?.Length!=200) throw new IOException("Archive first page mismatch.");
+            resultRows.SelectedIndex=0;await ClickHeadless("Use selected entry name");
+            if(originalEntry.Text!="Original/texture0000.dds"||taskPages.SelectedIndex!=2)throw new IOException("Archive entry-to-authoring selection failed.");
             await ClickHeadless("Next archive page");
             using(var lastPage=JsonDocument.Parse(details.Text??"")) if(lastPage.RootElement.GetProperty("entries").GetArrayLength()!=1) throw new IOException("Archive last page mismatch.");
             await ClickHeadless("Check staged targets");
