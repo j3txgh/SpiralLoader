@@ -23,6 +23,7 @@ public sealed class WorkbenchResourceAuthoringTests
             Assert.NotEqual(0,r.ExitCode);
         }
         using var init=await Run("init");
+        using var none=await Run("list-authored");Assert.Empty(none.RootElement.GetProperty("packs").EnumerateArray());
         await Reject("create-resource","my-pack","../Root.wad");
         await Reject("create-resource","my-pack","Root.txt");
         await Reject("create-resource","spiralloader","Root.wad");
@@ -48,7 +49,12 @@ public sealed class WorkbenchResourceAuthoringTests
         await Reject("add-original-resource","my-pack",original,"nested/Original.txt");
         Assert.Equal("first original revision",File.ReadAllText(file));
         using var create=await Run("create","test-profile");
-        using var add=await Run("add","test-profile",folder);
+        using var listing=await Run("list-authored");
+        Assert.Equal("my-pack",listing.RootElement.GetProperty("packs")[0].GetProperty("id").GetString());
+        await Reject("add-authored","test-profile","missing");
+        using var add=await Run("add-authored","test-profile","my-pack");
+        Assert.False(add.RootElement.GetProperty("current")[0].GetProperty("Enabled").GetBoolean());
+        await Reject("add-authored","test-profile","my-pack");
         using var enable=await Run("enable","test-profile","my-pack");
         using var stage=await Run("stage","test-profile");
         string first=stage.RootElement.GetProperty("revision").GetString()!;

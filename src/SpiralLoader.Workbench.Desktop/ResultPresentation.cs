@@ -29,6 +29,9 @@ internal sealed record ResultPresentation(string Headline,string[] Rows)
                 .Concat(entries.Select(e=>$"{Text(e,"target")} / {Text(e,"entryPath")}  |  {Text(e,"modId")}")).ToArray();
             return new($"{entries.Length} resource entries | {conflicts.Length} unresolved conflicts.",rows);
         }
+        if(Has(result,"packs")){
+            var packs=Array(result,"packs");return new($"{packs.Length} authored packs found.",packs.Select(p=>$"{Text(p,"id")} | {(Text(p,"valid")=="True"?"Available":Text(p,"error"))}").ToArray());
+        }
         if(Has(result,"resourcePath"))return new("Original resource added. Review edits before staging the changed pack.",["Entry: "+Text(result,"entry"),Text(result,"resourcePath"),"SHA-256: "+Text(result,"sha256"),"Existing stages and profiles are unchanged."]);
         if(Has(result,"assetsFolder"))return new("Resource pack created. Add your own files, then add and enable the package.",[Text(result,"folder"),"Assets: "+Text(result,"assetsFolder"),"Target: "+Text(result,"archive")]);
         if(Has(result,"modsDirectory"))return new("Staged revision is ready for local verification.",["Revision: "+Text(result,"revision"),Text(result,"modsDirectory"),"No changes to the original game."]);

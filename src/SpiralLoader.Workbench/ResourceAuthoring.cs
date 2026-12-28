@@ -103,4 +103,33 @@ static partial class Workbench
         return 0;
     }
 
+    static string AuthoredPackPath(string workspace,string id)
+    {
+        Require(ID.IsMatch(id)&&id is not ("spiralloader" or "imlight" or "dotnet"),"Choose a valid authored pack id.");
+        string folder=SafeDir(Path.Combine(SafeDir(Path.Combine(workspace,"authored")),id));
+        var manifest=Manifest(folder);
+        Require(manifest.Id==id,"Authored pack identity changed.");
+        Require(manifest.Assets.Count==1&&manifest.Assets[0].Kind==AssetKind.Wad&&manifest.Assets[0].Source=="assets"&&
+            manifest.Assemblies.Count==0&&manifest.Entrypoints.Values.All(v=>v.Count==0),"This is not a workbench-authored data-only resource pack.");
+        SafeDir(Path.Combine(folder,"assets"));
+        return folder;
+    }
+
+    static int ListAuthoredPacks(string workspace)
+    {
+        string authored=Path.Combine(workspace,"authored");
+        if(!Directory.Exists(authored)){Print(new{packs=Array.Empty<object>(),scope="Authored pack inventory only; no profile or stage changes."});return 0;}
+        string[] folders=Directory.EnumerateDirectories(SafeDir(authored)).Take(1025).ToArray();
+        Require(folders.Length<=1024,"Authored pack inventory exceeds directory cap.");
+        var packs=folders.OrderBy(x=>x,StringComparer.Ordinal).Select(folder=>{
+            string id=Path.GetFileName(folder);
+            try {
+                var manifest=Manifest(AuthoredPackPath(workspace,id));
+                return new{id,folder,version=manifest.Version.ToString(),valid=true,error=""};
+            } catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Text.Json.JsonException){
+                return new{id,folder,version="",valid=false,error=e.Message};
+            }
+        }).ToArray();
+        Print(new{packs,scope="Authored manifest inventory only; package bytes are verified on admission."});return 0;
+    }
 }

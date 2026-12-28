@@ -78,6 +78,7 @@ public sealed class MainWindow:Window
     readonly TextBox workspace=new(){Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"SpiralLoader Workbench"),Watermark="Workbench folder",MinWidth=220};
     readonly TextBox profileName=new(){Watermark="New profile id",MinWidth=110};
     readonly TextBox resourceId=new(){Watermark="Resource pack id"};
+    readonly ComboBox authoredPacks=new(){HorizontalAlignment=HorizontalAlignment.Stretch,PlaceholderText="Select an existing pack"};
     readonly TextBox archiveTarget=new(){Watermark="Relative .wad target"};
     readonly TextBox originalFile=new(){Watermark="Original data file path"};
     readonly TextBox originalEntry=new(){Watermark="Relative entry within archive"};
@@ -105,7 +106,7 @@ public sealed class MainWindow:Window
     {
         Title="SpiralLoader | Mod Workbench"; Width=1050;Height=730;MinWidth=740;MinHeight=520;
         Background=new SolidColorBrush(Color.Parse("#181525"));
-        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts"); AutomationProperties.SetName(stagedWadTargets,"Reviewed staged archive target"); AutomationProperties.SetName(originalFile,"Original resource file"); AutomationProperties.SetName(originalEntry,"Relative resource entry");
+        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(authoredPacks,"Existing authored resource packs"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts"); AutomationProperties.SetName(stagedWadTargets,"Reviewed staged archive target"); AutomationProperties.SetName(originalFile,"Original resource file"); AutomationProperties.SetName(originalEntry,"Relative resource entry");
         var root=new Grid{Margin=new Thickness(18),RowDefinitions=new RowDefinitions("Auto,Auto,Auto,*,Auto")};
         var header=new StackPanel{Spacing=4};
         header.Children.Add(new TextBlock{Text="SPIRALLOADER",FontSize=13,FontWeight=FontWeight.SemiBold,Foreground=new SolidColorBrush(Color.Parse("#C5A76A"))});
@@ -145,9 +146,15 @@ public sealed class MainWindow:Window
         stagePanel.Children.Add(Button("Restore prior stage",()=>ProfileAction("stage-rollback")));
 
         var packPanel=Section("Resource packs","Create a pack using your own resources, then add it to the profile and stage it.");
+        packPanel.Children.Add(Button("Find authored packs",()=>Action("Find authored packs",()=>RefreshAuthoredPacks(true))));
+        packPanel.Children.Add(authoredPacks);
         packPanel.Children.Add(resourceId);packPanel.Children.Add(archiveTarget);
-        packPanel.Children.Add(Button("Create pack folder",()=>Action("Create resource pack",async()=>{var result=await Client.Run("create-resource",resourceId.Text??"",archiveTarget.Text??"");PresentResult(result);})));
+        packPanel.Children.Add(Button("Create pack folder",()=>Action("Create resource pack",async()=>{var result=await Client.Run("create-resource",resourceId.Text??"",archiveTarget.Text??"");await RefreshAuthoredPacks(false);PresentResult(result);})));
         packPanel.Children.Add(new Separator());
+        packPanel.Children.Add(Button("Add pack to profile",()=>Action("Add authored pack",async()=>{
+            if(CurrentProfile is not string profile)throw new InvalidOperationException("Select a profile first.");
+            var result=await Client.Run("add-authored",profile,resourceId.Text??"");PresentResult(result);await RefreshMods();
+        })));
         packPanel.Children.Add(Heading("Add an original file"));
         packPanel.Children.Add(new TextBlock{Text="Use the pack id above and an original or appropriately licensed data file. Existing resources stay unchanged.",TextWrapping=TextWrapping.Wrap,FontSize=12});
         packPanel.Children.Add(originalFile);
@@ -209,7 +216,8 @@ public sealed class MainWindow:Window
         footer.Children.Add(new TextBlock{Text="Local only · No game, server, or mod process is launched by this workbench.",Foreground=new SolidColorBrush(Color.Parse("#B8B2CA")),FontSize=12,TextWrapping=TextWrapping.Wrap});
         root.Children.Add(footer);Grid.SetRow(footer,4);
         Content=root;
-        workspace.TextChanged+=(_,_)=>{ClearWadTargets();profiles.ItemsSource=Array.Empty<string>();profiles.SelectedItem=null;mods.ItemsSource=Array.Empty<PackageRow>();};
+        workspace.TextChanged+=(_,_)=>{ClearWadTargets();authoredPacks.ItemsSource=Array.Empty<string>();authoredPacks.SelectedItem=null;resourceId.Text="";profiles.ItemsSource=Array.Empty<string>();profiles.SelectedItem=null;mods.ItemsSource=Array.Empty<PackageRow>();};
+        authoredPacks.SelectionChanged+=(_,_)=>{if(authoredPacks.SelectedItem is string id)resourceId.Text=id;};
         profiles.SelectionChanged+=(_,_)=>ClearWadTargets();
         profiles.SelectionChanged+=async (_,_)=>{if(!busy&&CurrentProfile!=null) await Action("Read profile",RefreshMods);};
     }
@@ -221,12 +229,12 @@ public sealed class MainWindow:Window
         button.Click+=async (_,_)=>await execute();actions.Add(button);return button;
     }
     async Task Action(string label,Func<Task> execute) {
-        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;
+        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;authoredPacks.IsEnabled=false;
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(WorkbenchCommandException e) when(e.Result is JsonElement result) {status.Text=label+" failed. "+e.Message;PresentResult(result);}
         catch(Exception e){status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
-        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;}
+        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;authoredPacks.IsEnabled=true;}
     }
     void PresentResult(JsonElement result) {
         details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
@@ -234,6 +242,15 @@ public sealed class MainWindow:Window
     async Task BrowseWorkspace() {
         var chosen=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose an existing workbench workspace",AllowMultiple=false});
         if(chosen.Count==1&&chosen[0].TryGetLocalPath() is string path) workspace.Text=path;
+    }
+    async Task RefreshAuthoredPacks(bool present) {
+        var result=await Client.Run("list-authored");
+        var ids=result.GetProperty("packs").EnumerateArray().Where(p=>p.GetProperty("valid").GetBoolean())
+            .Select(p=>p.GetProperty("id").GetString()!).ToArray();
+        string? preferred=resourceId.Text;
+        authoredPacks.ItemsSource=ids;
+        if(ids.Contains(preferred??""))authoredPacks.SelectedItem=preferred;
+        if(present)PresentResult(result);
     }
     async Task BrowseOriginalFile() {
         var chosen=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Choose your original or appropriately licensed resource file",AllowMultiple=false});
@@ -364,7 +381,10 @@ public sealed class MainWindow:Window
             if(imported.RootElement.GetProperty("resourcePath").GetString()!=Path.Combine(authoredFolder,"assets","original.txt")||
                 !resultHeadline.Text!.Contains("Original resource added"))throw new IOException("Original resource import failed.");
         }
-        await AddFolderPath("demo-profile",authoredFolder);
+        await ClickHeadless("Find authored packs");
+        if(!(authoredPacks.ItemsSource as string[]??[]).Contains("my-resources"))throw new IOException("Authored pack inventory failed.");
+        authoredPacks.SelectedItem="my-resources";await ClickHeadless("Add pack to profile");
+        if((mods.ItemsSource as PackageRow[])?.Single(row=>row.Id=="my-resources").Enabled!=false)throw new IOException("Authored pack must start disabled.");
         mods.SelectedItem=(mods.ItemsSource as PackageRow[])?.Single(row=>row.Id=="my-resources");
         await ClickHeadless("Enable"); await ClickHeadless("Stage copy"); await ClickHeadless("Export client resources");
         using(var bundle=JsonDocument.Parse(details.Text??""))

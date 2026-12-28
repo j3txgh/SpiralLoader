@@ -155,7 +155,7 @@ static partial class Workbench
     {
         try
         {
-            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|create-resource <id> <archive>|add-original-resource <id> <absolute-file> <entry>|inspect-wad <absolute-file> [search] [offset]|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets|export-resources|verify-resources <profile>|match-wad <profile> <target> <absolute-file>|build-wad|verify-wad <profile> <target> [expected-revision]");
+            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|list-authored|create-resource <id> <archive>|add-original-resource <id> <absolute-file> <entry>|inspect-wad <absolute-file> [search] [offset]|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|add-authored <profile> <id>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets|export-resources|verify-resources <profile>|match-wad <profile> <target> <absolute-file>|build-wad|verify-wad <profile> <target> [expected-revision]");
             string root=Path.GetFullPath(args[0]), cmd=args[1];
             if(cmd=="init")
             {
@@ -168,6 +168,7 @@ static partial class Workbench
             string lockfile=Path.Combine(root,".lock");if(File.Exists(lockfile))SafeFile(lockfile);
             using var guard=new FileStream(lockfile,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
             if(cmd=="list"){Require(args.Length==2,"list takes no arguments");Print(Directory.GetFiles(root,"*.json").Select(Path.GetFileNameWithoutExtension).Order().ToArray());return 0;}
+            if(cmd=="list-authored"){Require(args.Length==2,"list-authored takes no arguments.");return ListAuthoredPacks(root);}
             if(cmd=="inspect-wad"){Require(args.Length is >=3 and <=5,"inspect-wad requires a local file and optional search/page offset.");int skip=0;Require(args.Length<5||int.TryParse(args[4],out skip),"Invalid page offset.");return InspectWad(args[2],args.Length>=4?args[3]:"",skip);}
             if(cmd=="add-original-resource"){Require(args.Length==5,"Choose a pack id, original source and relative entry.");return AddOriginalResource(root,args[2],args[3],args[4]);}
             if(cmd=="create-resource"){Require(args.Length==4,"create-resource requires pack id and archive target.");return CreateResourcePack(root,args[2],args[3]);}
@@ -202,9 +203,9 @@ static partial class Workbench
             }
             Require(args.Length==4,"Command requires profile and mod folder or id.");
             Package[] next;
-            if(cmd=="add")
+            if(cmd is "add" or "add-authored")
             {
-                var p=Inspect(args[3]);Require(!state.Current.Any(x=>x.Id==p.Id)&&state.Current.Length<128,"Duplicate mod id or package limit.");
+                var p=Inspect(cmd=="add-authored"?AuthoredPackPath(root,args[3]):args[3]);Require(!state.Current.Any(x=>x.Id==p.Id)&&state.Current.Length<128,"Duplicate mod id or package limit.");
                 Require(p.Id is not ("spiralloader" or "imlight" or "dotnet"),"Reserved mod id.");
                 next=state.Current.Append(p).ToArray();
             }
