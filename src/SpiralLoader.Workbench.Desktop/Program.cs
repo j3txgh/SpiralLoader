@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Headless;
 using Avalonia.Layout;
@@ -82,6 +83,9 @@ public sealed class MainWindow:Window
     readonly ComboBox profiles=new(){MinWidth=130,HorizontalAlignment=HorizontalAlignment.Stretch};
     readonly ListBox mods=new(){MinHeight=48,Background=new SolidColorBrush(Color.Parse("#1C192A"))};
     readonly TextBlock status=new(){Text="Choose or initialize a local workspace. Nothing starts automatically.",TextWrapping=TextWrapping.Wrap};
+    readonly TextBlock resultHeadline=new(){Text="Choose an action to inspect a result.",TextWrapping=TextWrapping.Wrap,FontWeight=FontWeight.SemiBold};
+    readonly ListBox resultRows=new(){MinHeight=0,MaxHeight=220,Background=new SolidColorBrush(Color.Parse("#1C192A"))};
+    readonly Expander rawResult=new(){Header="Technical details / JSON",IsExpanded=false};
     readonly TextBox details=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=48};
     readonly List<Button> actions=[];
     bool busy;
@@ -93,7 +97,7 @@ public sealed class MainWindow:Window
     {
         Title="SpiralLoader | Mod Workbench"; Width=1050;Height=730;MinWidth=740;MinHeight=520;
         Background=new SolidColorBrush(Color.Parse("#181525"));
-        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries");
+        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts");
         var root=new Grid{Margin=new Thickness(22),RowDefinitions=new RowDefinitions("Auto,Auto,*,Auto")};
         var header=new StackPanel{Spacing=4};
         header.Children.Add(new TextBlock{Text="SPIRALLOADER",FontSize=13,FontWeight=FontWeight.SemiBold,Foreground=new SolidColorBrush(Color.Parse("#C5A76A"))});
@@ -127,7 +131,7 @@ public sealed class MainWindow:Window
         sidebar.Children.Add(new Separator());
         sidebar.Children.Add(Heading("Create a resource pack"));
         sidebar.Children.Add(resourceId); sidebar.Children.Add(archiveTarget);
-        sidebar.Children.Add(Button("Create pack folder",()=>Action("Create resource pack",async()=>{ var result=await Client.Run("create-resource",resourceId.Text??"",archiveTarget.Text??""); details.Text=result.ToString(); })));
+        sidebar.Children.Add(Button("Create pack folder",()=>Action("Create resource pack",async()=>{ var result=await Client.Run("create-resource",resourceId.Text??"",archiveTarget.Text??""); PresentResult(result); })));
         sidebar.Children.Add(new Separator());
         sidebar.Children.Add(Heading("Inspect a local archive"));
         sidebar.Children.Add(wadFile); sidebar.Children.Add(Button("Browse WAD",BrowseWad));
@@ -135,11 +139,11 @@ public sealed class MainWindow:Window
         sidebar.Children.Add(Button("Next archive page",()=>InspectWadPage(true)));
         sidebar.Children.Add(Button("Check staged targets",()=>Action("Check staged archive targets",async()=>{
             if(CurrentProfile is not string profile) throw new InvalidOperationException("Select a staged profile.");
-            var result=await Client.Run("match-wad",profile,archiveTarget.Text??"",wadFile.Text??""); details.Text=result.ToString();
+            var result=await Client.Run("match-wad",profile,archiveTarget.Text??"",wadFile.Text??""); PresentResult(result);
         })));
         var sideScroll=new ScrollViewer{Content=sidebar,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
         work.Children.Add(Card(sideScroll));
-        var main=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto,Auto,*"),RowSpacing=7};
+        var main=new Grid{RowDefinitions=new RowDefinitions("Auto,0.7*,Auto,Auto,1.3*"),RowSpacing=7};
         var modHeading=Heading("Packages");main.Children.Add(modHeading);
         main.Children.Add(mods);Grid.SetRow(mods,1);
         var buttons=new WrapPanel{Orientation=Orientation.Horizontal};
@@ -148,7 +152,13 @@ public sealed class MainWindow:Window
         }
         main.Children.Add(buttons);Grid.SetRow(buttons,2);
         var dh=Heading("Latest result");main.Children.Add(dh);Grid.SetRow(dh,3);
-        main.Children.Add(details);Grid.SetRow(details,4);
+        var resultPanel=new Grid { RowDefinitions=new RowDefinitions("Auto,*,Auto"),RowSpacing=6 };
+        resultRows.ItemTemplate=new FuncDataTemplate<string>((item,_)=>new TextBlock{Text=item,TextWrapping=TextWrapping.Wrap,HorizontalAlignment=HorizontalAlignment.Stretch});
+        ScrollViewer.SetHorizontalScrollBarVisibility(resultRows,Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
+        resultPanel.Children.Add(resultHeadline);resultPanel.Children.Add(resultRows);Grid.SetRow(resultRows,1);
+        details.MaxHeight=140;rawResult.Content=details;resultPanel.Children.Add(rawResult);Grid.SetRow(rawResult,2);
+        var resultScroll=new ScrollViewer{Content=resultPanel,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
+        main.Children.Add(resultScroll);Grid.SetRow(resultScroll,4);
         AddGrid(work,Card(main),1);
         root.Children.Add(work);Grid.SetRow(work,2);
         var footer=new StackPanel{Spacing=5,Margin=new Thickness(0,14,0,0)};
@@ -169,8 +179,12 @@ public sealed class MainWindow:Window
         if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
-        catch(Exception e){status.Text=label+" failed. "+e.Message;details.Text=e.Message;}
+        catch(WorkbenchCommandException e) when(e.Result is JsonElement result) {status.Text=label+" failed. "+e.Message;PresentResult(result);}
+        catch(Exception e){status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
         finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;}
+    }
+    void PresentResult(JsonElement result) {
+        details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
     }
     async Task BrowseWorkspace() {
         var chosen=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose an existing workbench workspace",AllowMultiple=false});
@@ -186,7 +200,7 @@ public sealed class MainWindow:Window
         var result=await Client.Run("inspect-wad",path,query,(next?wadNext!.Value:0).ToString(System.Globalization.CultureInfo.InvariantCulture));
         previousWad=path; previousSearch=query;
         var page=result.GetProperty("nextOffset"); wadNext=page.ValueKind==JsonValueKind.Number?page.GetInt32():null;
-        details.Text=result.ToString();
+        PresentResult(result);
     });
     async Task RefreshProfiles()=>await RefreshProfiles(CurrentProfile);
     async Task RefreshProfiles(string? preferred) {
@@ -203,11 +217,11 @@ public sealed class MainWindow:Window
     }
     async Task ProfileAction(string command)=>await Action(command,async()=>{
         if(CurrentProfile is not string profile)throw new InvalidOperationException("Select a profile.");
-        var result=await Client.Run(command,profile);details.Text=result.ToString();await RefreshMods();
+        var result=await Client.Run(command,profile);PresentResult(result);await RefreshMods();
     });
     async Task ModAction(string command)=>await Action(command,async()=>{
         if(CurrentProfile is not string profile||CurrentMod is not PackageRow mod)throw new InvalidOperationException("Select a package.");
-        var result=await Client.Run(command,profile,mod.Id);details.Text=result.ToString();await RefreshMods();
+        var result=await Client.Run(command,profile,mod.Id);PresentResult(result);await RefreshMods();
     });
     async Task ClickHeadless(string label) {
         var button=actions.Single(b=>b.Content?.ToString()==label);
@@ -263,17 +277,17 @@ public sealed class MainWindow:Window
         using(var verified=JsonDocument.Parse(details.Text??"")) if(!verified.RootElement.GetProperty("valid").GetBoolean()) throw new IOException("Resource export was not verified.");
         if(archive!=null) {
             wadFile.Text=archive;wadSearch.Text=".dds";await ClickHeadless("Search archive");
-            using(var firstPage=JsonDocument.Parse(details.Text??"")) if(firstPage.RootElement.GetProperty("entries").GetArrayLength()!=200) throw new IOException("Archive first page mismatch.");
+            using(var firstPage=JsonDocument.Parse(details.Text??"")) if(firstPage.RootElement.GetProperty("entries").GetArrayLength()!=200||(resultRows.ItemsSource as string[])?.Length!=200) throw new IOException("Archive first page mismatch.");
             await ClickHeadless("Next archive page");
             using(var lastPage=JsonDocument.Parse(details.Text??"")) if(lastPage.RootElement.GetProperty("entries").GetArrayLength()!=1) throw new IOException("Archive last page mismatch.");
             await ClickHeadless("Check staged targets");
-            using(var matched=JsonDocument.Parse(details.Text??"")) if(!matched.RootElement.GetProperty("valid").GetBoolean()||matched.RootElement.GetProperty("newEntries").GetInt32()!=2) throw new IOException("Target matching result mismatch.");
+            using(var matched=JsonDocument.Parse(details.Text??"")) if(!matched.RootElement.GetProperty("valid").GetBoolean()||matched.RootElement.GetProperty("newEntries").GetInt32()!=2||!resultHeadline.Text!.Contains("2 new names",StringComparison.Ordinal)) throw new IOException("Target matching result mismatch.");
         }
         Console.WriteLine("Workbench desktop buttons, actual bundled CLI, stage plan, disable and rollback passed headlessly.");
     }
 
     Task AddFolderPath(string profile,string path)=>Action("Add package",async()=>{
-        var result=await Client.Run("add",profile,path);details.Text=result.ToString();await RefreshMods();
+        var result=await Client.Run("add",profile,path);PresentResult(result);await RefreshMods();
     });
     async Task AddFolder() {
         if(CurrentProfile is not string profile){status.Text="Select a profile first.";return;}

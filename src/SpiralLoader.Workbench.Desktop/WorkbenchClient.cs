@@ -4,6 +4,8 @@ using System.Text.Json;
 
 namespace SpiralLoader.Workbench.Desktop;
 
+internal sealed class WorkbenchCommandException(string message,JsonElement? result):IOException(message) { public JsonElement? Result { get; }=result; }
+
 internal sealed class WorkbenchClient(string workspace)
 {
     public async Task<JsonElement> Run(params string[] arguments)
@@ -28,7 +30,12 @@ internal sealed class WorkbenchClient(string workspace)
             throw new IOException("Workbench action exceeded its time limit. Check the local profile before retrying.");
         }
         var output=await stdout;
-        if(process.ExitCode!=0) throw new IOException((await stderr).Trim()+"\n"+output.Trim());
+        if(process.ExitCode!=0) {
+            JsonElement? result=null;
+            try {using var failure=JsonDocument.Parse(output);result=failure.RootElement.Clone();} catch(JsonException) { }
+            string error=(await stderr).Trim();
+            throw new WorkbenchCommandException(error.Length>0?error:"The operation reported a validation failure.",result);
+        }
         using var document=JsonDocument.Parse(output);
         return document.RootElement.Clone();
     }

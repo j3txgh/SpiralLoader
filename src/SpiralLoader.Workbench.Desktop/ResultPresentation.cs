@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System.Text.Json;
+
+namespace SpiralLoader.Workbench.Desktop;
+
+internal sealed record ResultPresentation(string Headline,string[] Rows)
+{
+    static string Text(JsonElement e,string key,string fallback="") => e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(key,out var value)?value.ToString():fallback;
+    static int Number(JsonElement e,string key) => e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(key,out var value)&&value.TryGetInt32(out int n)?n:0;
+    static JsonElement[] Array(JsonElement e,string key) => e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(key,out var value)&&value.ValueKind==JsonValueKind.Array?value.EnumerateArray().ToArray():[];
+    static bool Has(JsonElement e,string key)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(key,out _);
+
+    public static ResultPresentation From(JsonElement result)
+    {
+        var entries=Array(result,"entries");
+        if(Has(result,"exactReplacements")) {
+            int exact=Number(result,"exactReplacements"),added=Number(result,"newEntries"),blocked=entries.Length-exact-added;
+            return new($"{exact} exact replacements | {added} new names | {blocked} blocked. Metadata only.",entries.Select(e=>$"{Text(e,"status")}  |  {Text(e,"entryPath")}  |  {Text(e,"modId")}").ToArray());
+        }
+        if(Has(result,"matched")) {
+            int matched=Number(result,"matched"),offset=Number(result,"offset");
+            return new($"{Text(result,"archive")} — {matched:N0} matches; {entries.Length:N0} shown from offset {offset:N0}.",entries.Select(e=>$"{Text(e,"entry")}  |  {Text(e,"storedBytes")} bytes").ToArray());
+        }
+        if(Has(result,"bundlePath")) return new($"{Number(result,"resources")} resources verified in offline bundle.",[Text(result,"bundlePath"),"SHA-256: "+Text(result,"sha256"),"Not installed into the game."]);
+        if(Has(result,"entries")) {
+            var conflicts=Array(result,"conflicts");
+            var rows=conflicts.Select(e=>$"Conflict: {Text(e,"EntryPath")} — {Text(e,"FirstModId")} / {Text(e,"SecondModId")}")
+                .Concat(entries.Select(e=>$"{Text(e,"target")} / {Text(e,"entryPath")}  |  {Text(e,"modId")}")).ToArray();
+            return new($"{entries.Length} resource entries | {conflicts.Length} unresolved conflicts.",rows);
+        }
+        if(Has(result,"assetsFolder"))return new("Resource pack created. Add your own files, then add and enable the package.",[Text(result,"folder"),"Assets: "+Text(result,"assetsFolder"),"Target: "+Text(result,"archive")]);
+        if(Has(result,"modsDirectory"))return new("Staged revision is ready for local verification.",["Revision: "+Text(result,"revision"),Text(result,"modsDirectory"),"No changes to the original game."]);
+        if(Has(result,"planPath"))return new("Disabled loader configuration exported.",[Text(result,"planPath"),"Explicitly review before enabling anything."]);
+        if(Has(result,"current"))return new("Profile saved. Review enabled packages before staging.",Array(result,"current").Select(e=>$"{Text(e,"Id")}  |  {Text(e,"Version")}  |  {(Text(e,"Enabled")=="True"?"Enabled":"Disabled")}").ToArray());
+        return new("Action complete. Technical details are available below.",[]);
+    }
+}
