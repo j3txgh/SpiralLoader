@@ -149,6 +149,7 @@ static partial class Workbench
             pointer=new StagePointer(1,previous,pointer.History[..^1]);
             WriteStageJson(pointerPath,pointer);
         }
+        if(action=="stage-assets") return PreviewAssets(root,pointer!.Current,profile);
         if(action=="stage-config")
         {
             var receipt=VerifyStage(root,pointer!.Current);

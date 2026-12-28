@@ -44,3 +44,13 @@ This is an initial client-facing development workbench for the existing private-
 
 
 The stage-config command exports a loader-plan.json for the verified staged revision, validated through the real ImlightLoaderSettings parser. Its settings are disabled by default and use relative mod/config/data paths inside that revision; no live server configuration is rewritten. The plan is suitable for a separately isolated, explicitly reviewed test environment. The workbench never starts that environment. Re-export after rollback to select the restored revision.
+
+## Client resource preview
+
+Data-only packages may declare `wad` or `spiraldb` assets without managed assemblies or entrypoints. Create a profile, add and enable the package, stage it, then choose **Preview resources** in the desktop or run:
+
+```powershell
+dotnet $wb $work stage-assets first-mod
+```
+
+This checks the selected stage's receipt before and after planning. It uses the runtime dependency resolver and overlay planner without loading assemblies. The JSON reports the exact staged revision, resolved order, archive/collection targets, entry paths, winning package, relative source path, byte count, SHA-256 and overridden packages. Unordered conflicts or ambiguous soft ordering fail the preview; missing directories, duplicate contributions and altered staged bytes also fail. Data-only resources remain original mod-authored files. There are no archive writes, client launch, proprietary asset extraction or server changes. The output is a preparation and review artifact, not a claim of client compatibility or an installer.

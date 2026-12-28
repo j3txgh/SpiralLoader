@@ -113,6 +113,7 @@ public sealed class MainWindow:Window
         sidebar.Children.Add(Button("Stage copy",()=>ProfileAction("stage")));
         sidebar.Children.Add(Button("Stage status",()=>ProfileAction("stage-status")));
         sidebar.Children.Add(Button("Export loader plan",()=>ProfileAction("stage-config")));
+        sidebar.Children.Add(Button("Preview resources",()=>ProfileAction("stage-assets")));
         sidebar.Children.Add(Button("Undo profile change",()=>ProfileAction("rollback")));
         sidebar.Children.Add(Button("Restore prior stage",()=>ProfileAction("stage-rollback")));
         var sideScroll=new ScrollViewer{Content=sidebar,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
@@ -201,6 +202,10 @@ public sealed class MainWindow:Window
         using(var config=JsonDocument.Parse(details.Text??""))
             if(config.RootElement.GetProperty("plan").GetProperty("settings").GetProperty("Enabled").GetString()!="false")
                 throw new IOException("Loader plan was not disabled.");
+        await ClickHeadless("Preview resources");
+        using(var assets=JsonDocument.Parse(details.Text??""))
+            if(!assets.RootElement.GetProperty("valid").GetBoolean()||assets.RootElement.GetProperty("revision").GetString()!=rev)
+                throw new IOException("Resource preview was not bound to the selected stage.");
         mods.SelectedIndex=0;
         await ClickHeadless("Disable"); await ClickHeadless("Stage copy");
         using(var empty=JsonDocument.Parse(details.Text??""))

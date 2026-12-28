@@ -322,7 +322,7 @@ Declare data now so it is validated and planned:
 ```
 
 Applying WAD and SpiralDB overlays is not implemented yet. `SpiralLoader.Host --plan-assets` shows the merged
-plan and conflicts. Ship only original content: never redistribute Wizard101 files.
+plan and conflicts. The workbench also supports data-only packages and `stage-assets` for a non-executing preview of a verified local stage; see [workbench](workbench.md). Ship only original content: never redistribute Wizard101 files.
 
 ## 8. Trust
 
