@@ -79,6 +79,8 @@ public sealed class MainWindow:Window
     readonly TextBox profileName=new(){Watermark="New profile id",MinWidth=110};
     readonly TextBox resourceId=new(){Watermark="Resource pack id"};
     readonly TextBox archiveTarget=new(){Watermark="Relative .wad target"};
+    readonly TextBox originalFile=new(){Watermark="Original data file path"};
+    readonly TextBox originalEntry=new(){Watermark="Relative entry within archive"};
     readonly TextBox wadFile=new(){Watermark="Local WAD file"};
     readonly TextBox wadSearch=new(){Watermark="Search entry names"};
     readonly ComboBox stagedWadTargets=new(){HorizontalAlignment=HorizontalAlignment.Stretch,PlaceholderText="Select staged archive"};
@@ -103,7 +105,7 @@ public sealed class MainWindow:Window
     {
         Title="SpiralLoader | Mod Workbench"; Width=1050;Height=730;MinWidth=740;MinHeight=520;
         Background=new SolidColorBrush(Color.Parse("#181525"));
-        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts"); AutomationProperties.SetName(stagedWadTargets,"Reviewed staged archive target");
+        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts"); AutomationProperties.SetName(stagedWadTargets,"Reviewed staged archive target"); AutomationProperties.SetName(originalFile,"Original resource file"); AutomationProperties.SetName(originalEntry,"Relative resource entry");
         var root=new Grid{Margin=new Thickness(18),RowDefinitions=new RowDefinitions("Auto,Auto,Auto,*,Auto")};
         var header=new StackPanel{Spacing=4};
         header.Children.Add(new TextBlock{Text="SPIRALLOADER",FontSize=13,FontWeight=FontWeight.SemiBold,Foreground=new SolidColorBrush(Color.Parse("#C5A76A"))});
@@ -145,6 +147,15 @@ public sealed class MainWindow:Window
         var packPanel=Section("Resource packs","Create a pack using your own resources, then add it to the profile and stage it.");
         packPanel.Children.Add(resourceId);packPanel.Children.Add(archiveTarget);
         packPanel.Children.Add(Button("Create pack folder",()=>Action("Create resource pack",async()=>{var result=await Client.Run("create-resource",resourceId.Text??"",archiveTarget.Text??"");PresentResult(result);})));
+        packPanel.Children.Add(new Separator());
+        packPanel.Children.Add(Heading("Add an original file"));
+        packPanel.Children.Add(new TextBlock{Text="Use the pack id above and an original or appropriately licensed data file. Existing resources stay unchanged.",TextWrapping=TextWrapping.Wrap,FontSize=12});
+        packPanel.Children.Add(originalFile);
+        packPanel.Children.Add(Button("Browse original file",BrowseOriginalFile));
+        packPanel.Children.Add(originalEntry);
+        packPanel.Children.Add(Button("Add original resource",()=>Action("Add original resource",async()=>{
+            var result=await Client.Run("add-original-resource",resourceId.Text??"",originalFile.Text??"",originalEntry.Text??"");PresentResult(result);
+        })));
         packPanel.Children.Add(new Separator());
         packPanel.Children.Add(Button("Preview resources",()=>ProfileAction("stage-assets")));
         packPanel.Children.Add(Button("Export client resources",()=>ProfileAction("export-resources")));
@@ -210,12 +221,12 @@ public sealed class MainWindow:Window
         button.Click+=async (_,_)=>await execute();actions.Add(button);return button;
     }
     async Task Action(string label,Func<Task> execute) {
-        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;
+        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(WorkbenchCommandException e) when(e.Result is JsonElement result) {status.Text=label+" failed. "+e.Message;PresentResult(result);}
         catch(Exception e){status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
-        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;}
+        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;}
     }
     void PresentResult(JsonElement result) {
         details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
@@ -223,6 +234,13 @@ public sealed class MainWindow:Window
     async Task BrowseWorkspace() {
         var chosen=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose an existing workbench workspace",AllowMultiple=false});
         if(chosen.Count==1&&chosen[0].TryGetLocalPath() is string path) workspace.Text=path;
+    }
+    async Task BrowseOriginalFile() {
+        var chosen=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Choose your original or appropriately licensed resource file",AllowMultiple=false});
+        if(chosen.Count==1&&chosen[0].TryGetLocalPath() is string path){
+            originalFile.Text=path;
+            if(string.IsNullOrWhiteSpace(originalEntry.Text))originalEntry.Text=Path.GetFileName(path);
+        }
     }
     async Task BrowseWad() {
         var chosen=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Choose a local WAD archive",AllowMultiple=false,FileTypeFilter=[new FilePickerFileType("WAD archive"){Patterns=["*.wad"]}]});
@@ -338,7 +356,14 @@ public sealed class MainWindow:Window
             authoredFolder=created.RootElement.GetProperty("folder").GetString()!;
             if(!File.Exists(Path.Combine(authoredFolder,"spiralmod.json"))) throw new IOException("Resource pack was not created.");
         }
-        File.WriteAllText(Path.Combine(authoredFolder,"assets","original.txt"),"Original headless test resource.");
+        string originalInput=Path.Combine(path,"headless-original.txt");
+        File.WriteAllText(originalInput,"Original headless test resource.");
+        originalFile.Text=originalInput;originalEntry.Text="original.txt";
+        await ClickHeadless("Add original resource");
+        using(var imported=JsonDocument.Parse(details.Text??"")){
+            if(imported.RootElement.GetProperty("resourcePath").GetString()!=Path.Combine(authoredFolder,"assets","original.txt")||
+                !resultHeadline.Text!.Contains("Original resource added"))throw new IOException("Original resource import failed.");
+        }
         await AddFolderPath("demo-profile",authoredFolder);
         mods.SelectedItem=(mods.ItemsSource as PackageRow[])?.Single(row=>row.Id=="my-resources");
         await ClickHeadless("Enable"); await ClickHeadless("Stage copy"); await ClickHeadless("Export client resources");
@@ -367,6 +392,16 @@ public sealed class MainWindow:Window
             await ClickHeadless("Check staged targets");
             using(var matched=JsonDocument.Parse(details.Text??"")) if(!matched.RootElement.GetProperty("valid").GetBoolean()||matched.RootElement.GetProperty("newEntries").GetInt32()!=2||!resultHeadline.Text!.Contains("2 new names",StringComparison.Ordinal)) throw new IOException("Target matching result mismatch.");
         }
+        // Adding another original file changes authored data, not the approved stage or profile.
+        string secondInput=Path.Combine(path,"headless-second.txt");File.WriteAllText(secondInput,"Second original resource.");
+        originalFile.Text=secondInput;originalEntry.Text="second.txt";await ClickHeadless("Add original resource");
+        mods.SelectedItem=(mods.ItemsSource as PackageRow[])?.Single(row=>row.Id=="my-resources");
+        await ClickHeadless("Review edits");
+        if((mods.ItemsSource as PackageRow[])?.Single(row=>row.Id=="my-resources").Enabled!=false)
+            throw new IOException("Changed original pack was not disabled for review.");
+        await ClickHeadless("Load staged archive targets");await ClickHeadless("Verify original test WAD");
+        using(var unchanged=JsonDocument.Parse(details.Text??""))
+            if(unchanged.RootElement.GetProperty("sha256").GetString()!=archiveHash)throw new IOException("Authored edit changed the existing stage.");
         Console.WriteLine("Workbench desktop buttons, actual bundled CLI, stage plan, disable and rollback passed headlessly.");
     }
 
