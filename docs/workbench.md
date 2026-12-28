@@ -57,7 +57,7 @@ This checks the selected stage's receipt before and after planning. It uses the 
 
 ## Create your own resource pack
 
-In the desktop sidebar, enter a unique lowercase pack id and the relative `.wad` archive name, then choose **Create pack folder**. CLI equivalent:
+In the **Packs** view, enter a unique lowercase pack id and the relative `.wad` archive name, then choose **Create pack folder**. CLI equivalent:
 
 ```powershell
 dotnet $wb $work create-resource my-resources GameData/Root.wad
@@ -65,7 +65,7 @@ dotnet $wb $work create-resource my-resources GameData/Root.wad
 
 The workbench creates a new `authored/my-resources` directory, a valid data-only manifest, an `assets/` directory and a short guide. It refuses to overwrite an existing pack. Add original resources into `assets/` using their intended relative entry names, then add that package folder to a profile, enable and stage. The selected archive is an author-provided target, not a verified compatibility claim.
 
-Use **Refresh reviewed bytes** (CLI `refresh <profile> <modid>`) after editing a package. It re-reads the same id and new digest, disables the package for review, and revalidates the profile before saving. Re-enable intentionally before creating a new stage. Old staged revisions remain independent; profile rollback and stage rollback do not replace authoring files.
+Use **Review edits** (CLI `refresh <profile> <modid>`) after editing a package. It re-reads the same id and new digest, disables the package for review, and revalidates the profile before saving. Re-enable intentionally before creating a new stage. Old staged revisions remain independent; profile rollback and stage rollback do not replace authoring files.
 
 ## Search a local WAD archive
 
@@ -84,6 +84,17 @@ For a verified stage with original mod-authored client contributions, choose **E
 
 Use **Verify resource export** (`verify-resources <profile>`) at any time to re-open the selected revision's bundle and recompute its exact manifest and resource hashes from the staged inputs. Missing, altered, extra or malformed ZIP entries fail closed. Verification does not extract files or modify the bundle.
 
-With a staged profile selected, enter the declared relative archive target (for example `GameData/Root.wad`), browse the corresponding local file and choose **Check staged targets**. CLI: `match-wad <profile> <target> <absolute-local-file>`. The report binds the local directory's SHA-256, size and selected staged revision, identifying exact replacements, new entries and case/ambiguity problems. Names are compared only; neither payload decoding nor in-game compatibility is proven. Case mismatch/ambiguity blocks the comparison; new entries are identified as unproven, not silently treated as supported.
+With a staged profile selected, load the reviewed archive targets, select the declared target (for example `GameData/Root.wad`), browse the corresponding local file and choose **Check staged targets**. CLI: `match-wad <profile> <target> <absolute-local-file>`. The report binds the local directory's SHA-256, size and selected staged revision, identifying exact replacements, new entries and case/ambiguity problems. Names are compared only; neither payload decoding nor in-game compatibility is proven. Case mismatch/ambiguity blocks the comparison; new entries are identified as unproven, not silently treated as supported.
 
 The desktop presents a concise result headline and selectable resource/conflict rows. Technical JSON remains available in the expandable details view, including full results when the display list is capped. Validation failures with structured results show the actual conflicts rather than an undifferentiated command error.
+
+## Desktop authoring workflow
+
+1. Initialize or select a workspace and create/select a profile.
+2. **Packs:** create a data-only pack or find an existing authored pack. Use **Edit pack details** to change its display name, version or description with stale-manifest protection.
+3. **Files:** choose an original or appropriately licensed data file and its relative entry. **Add original resource** copies and verifies it without overwriting anything. Portable mod ZIP export, verification and local import are available here; imported packs remain unadmitted until you add them to a profile.
+4. **Packs:** select **Add pack to profile**, then explicitly enable the disabled package. If you edit it later, select **Review edits**, re-enable intentionally and stage again.
+5. **Stage:** verify and stage a copy; prior stages and profile history are independently recoverable.
+6. **WAD:** preview winners, resolve conflicts, export or verify the original-only client resource bundle, and load/select a reviewed archive target. Build and verify a standalone original-only test WAD or inspect a selected staged resource (bounded PNG/DDS header metadata). Browse a local BYOD game archive for directory-name matching only.
+
+The ZIP tools accept data-only packs with a validated manifest, portable bounded paths, no links or executables, no destination overwrites, and hash-verified local readback. Nothing is shared, installed, enabled, executed, or sent to a server automatically. The WAD test archive contains only staged mod resources; it cannot replace a complete original archive. No original game payload is included and there is no claim of native client compatibility.

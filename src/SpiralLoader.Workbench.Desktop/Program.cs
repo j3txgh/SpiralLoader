@@ -79,6 +79,7 @@ public sealed class MainWindow:Window
     readonly TextBox profileName=new(){Watermark="New profile id",MinWidth=110};
     readonly TextBox resourceId=new(){Watermark="Resource pack id"};
     readonly ComboBox authoredPacks=new(){HorizontalAlignment=HorizontalAlignment.Stretch,PlaceholderText="Select an existing pack"};
+    readonly TextBlock activeAuthorPack=new(){Text="No pack selected",TextWrapping=TextWrapping.Wrap,FontWeight=FontWeight.SemiBold};
     readonly TextBox archiveTarget=new(){Watermark="Relative .wad target"};
     readonly TextBox originalFile=new(){Watermark="Original data file path"};
     readonly TextBox originalEntry=new(){Watermark="Relative entry within archive"};
@@ -109,6 +110,7 @@ public sealed class MainWindow:Window
     readonly List<Button> actions=[];
     readonly TabControl taskPages=new(){HorizontalAlignment=HorizontalAlignment.Stretch};
     readonly Dictionary<Button,TabItem> actionPages=[];
+    readonly Dictionary<Button,Expander> actionExpanders=[];
     bool busy;
     string? CurrentProfile=>profiles.SelectedItem as string;
     PackageRow? CurrentMod=>mods.SelectedItem as PackageRow;
@@ -145,10 +147,10 @@ public sealed class MainWindow:Window
             return panel;
         }
         TabItem Page(string label,StackPanel panel) {
-            var tab=new TabItem{Header=new TextBlock{Text=label,FontSize=15},Padding=new Thickness(8,5),MinWidth=0,MinHeight=32,Content=new ScrollViewer{Content=panel,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto}};
+            var tab=new TabItem{Header=new TextBlock{Text=label,FontSize=14},Padding=new Thickness(6,5),MinWidth=0,MinHeight=32,Content=new ScrollViewer{Content=panel,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto}};
             foreach(var button in panel.Children.OfType<Button>())actionPages.Add(button,tab);
             foreach(var expander in panel.Children.OfType<Expander>())if(expander.Content is StackPanel nested)
-                foreach(var button in nested.Children.OfType<Button>())actionPages.Add(button,tab);
+                foreach(var button in nested.Children.OfType<Button>()){actionPages.Add(button,tab);actionExpanders.Add(button,expander);}
             return tab;
         }
         var stagePanel=Section("Review and stage","Check the enabled packages, stage a copy, or restore a previous selection.");
@@ -174,6 +176,18 @@ public sealed class MainWindow:Window
         editFields.Children.Add(metadataName);editFields.Children.Add(metadataVersion);editFields.Children.Add(metadataDescription);
         editFields.Children.Add(Button("Save pack details",SaveMetadata));
         metadataEditor.Content=editFields;packPanel.Children.Add(metadataEditor);
+        var filesPanel=Section("Original files","Use your own or licensed data; existing files are never overwritten.");
+        filesPanel.Children.Add(activeAuthorPack);
+        filesPanel.Children.Add(Button("Choose pack",()=>{taskPages.SelectedIndex=1;return Task.CompletedTask;}));
+
+
+        filesPanel.Children.Add(originalFile);
+        filesPanel.Children.Add(Button("Browse original file",BrowseOriginalFile));
+        filesPanel.Children.Add(originalEntry);
+        filesPanel.Children.Add(Button("Add original resource",()=>Action("Add original resource",async()=>{
+            var result=await Client.Run("add-original-resource",resourceId.Text??"",originalFile.Text??"",originalEntry.Text??"");PresentResult(result);
+        })));
+
         var exportFields=new StackPanel{Spacing=7};
         exportFields.Children.Add(new TextBlock{Text="Creates a local ZIP of your authored original data only. Share only files you are entitled to redistribute.",TextWrapping=TextWrapping.Wrap,FontSize=12});
         exportFields.Children.Add(Button("Export local mod ZIP",()=>Action("Export local mod ZIP",async()=>PresentResult(await Client.Run("package-authored",resourceId.Text??"")))));
@@ -185,21 +199,15 @@ public sealed class MainWindow:Window
             var result=await Client.Run("import-authored-package",portableZip.Text??"");
             resourceId.Text=result.GetProperty("id").GetString();await RefreshAuthoredPacks(false);PresentResult(result);
         })));
-        packExport.Content=exportFields;packPanel.Children.Add(packExport);
-        packPanel.Children.Add(Heading("Add an original file"));
-        packPanel.Children.Add(new TextBlock{Text="Use the pack id above and an original or appropriately licensed data file. Existing resources stay unchanged.",TextWrapping=TextWrapping.Wrap,FontSize=12});
-        packPanel.Children.Add(originalFile);
-        packPanel.Children.Add(Button("Browse original file",BrowseOriginalFile));
-        packPanel.Children.Add(originalEntry);
-        packPanel.Children.Add(Button("Add original resource",()=>Action("Add original resource",async()=>{
-            var result=await Client.Run("add-original-resource",resourceId.Text??"",originalFile.Text??"",originalEntry.Text??"");PresentResult(result);
-        })));
-        packPanel.Children.Add(new Separator());
-        packPanel.Children.Add(Button("Preview resources",()=>ProfileAction("stage-assets")));
-        packPanel.Children.Add(Button("Export client resources",()=>ProfileAction("export-resources")));
-        packPanel.Children.Add(Button("Verify resource export",()=>ProfileAction("verify-resources")));
+        packExport.Content=exportFields;filesPanel.Children.Add(packExport);
 
         var archivePanel=Section("Archive tools","Select a reviewed target to export your own files. No installed game files are changed.");
+        archivePanel.Children.Add(Button("Preview resources",()=>ProfileAction("stage-assets")));
+        var bundleFields=new StackPanel{Spacing=7};
+        bundleFields.Children.Add(Button("Export client resources",()=>ProfileAction("export-resources")));
+        bundleFields.Children.Add(Button("Verify resource export",()=>ProfileAction("verify-resources")));
+        archivePanel.Children.Add(new Expander{Header="Resource bundle",IsExpanded=false,Content=bundleFields});
+        archivePanel.Children.Add(new Separator());
         archivePanel.Children.Add(Button("Load staged archive targets",LoadWadTargets));
         archivePanel.Children.Add(stagedWadTargets);
         archivePanel.Children.Add(Button("Build original test WAD",()=>OriginalWadAction(false)));
@@ -224,7 +232,7 @@ public sealed class MainWindow:Window
             }
             var result=await Client.Run("match-wad",profile,target,wadFile.Text??"");PresentResult(result);
         })));
-        taskPages.ItemsSource=new[]{Page("Stage",stagePanel),Page("Packs",packPanel),Page("WAD",archivePanel)};
+        taskPages.ItemsSource=new[]{Page("Stage",stagePanel),Page("Packs",packPanel),Page("Files",filesPanel),Page("WAD",archivePanel)};
         taskPages.SelectedIndex=0;AutomationProperties.SetName(taskPages,"Workbench tasks");
         work.Children.Add(Card(taskPages));
 
@@ -253,6 +261,7 @@ public sealed class MainWindow:Window
         root.Children.Add(footer);Grid.SetRow(footer,4);
         Content=root;
         workspace.TextChanged+=(_,_)=>{ClearWadTargets();authoredPacks.ItemsSource=Array.Empty<string>();authoredPacks.SelectedItem=null;resourceId.Text="";profiles.ItemsSource=Array.Empty<string>();profiles.SelectedItem=null;mods.ItemsSource=Array.Empty<PackageRow>();};
+        resourceId.TextChanged+=(_,_)=>activeAuthorPack.Text=string.IsNullOrWhiteSpace(resourceId.Text)?"No pack selected":"Pack: "+resourceId.Text;
         stagedWadTargets.SelectionChanged+=(_,_)=>RefreshStagedEntries();
         stagedEntryFilter.TextChanged+=(_,_)=>RefreshStagedEntries();
         authoredPacks.SelectionChanged+=(_,_)=>{if(authoredPacks.SelectedItem is string id)resourceId.Text=id;};
@@ -399,6 +408,7 @@ public sealed class MainWindow:Window
             taskPages.SelectedItem=page; Dispatcher.UIThread.RunJobs();
             if(taskPages.SelectedItem!=page)throw new IOException("Task page selection failed.");
         }
+        if(actionExpanders.TryGetValue(button,out var expander)){expander.IsExpanded=true;Dispatcher.UIThread.RunJobs();}
         button.RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
         while(busy) await Task.Delay(10);
         if(status.Text?.Contains("failed",StringComparison.OrdinalIgnoreCase)==true)
