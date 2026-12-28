@@ -155,6 +155,7 @@ public sealed class MainWindow:Window
         }
         var stagePanel=Section("Review and stage","Check the enabled packages, stage a copy, or restore a previous selection.");
         stagePanel.Children.Add(Button("Verify plan",()=>ProfileAction("plan")));
+        stagePanel.Children.Add(Button("Workspace storage",()=>Action("Workspace storage",async()=>PresentResult(await Client.Run("workspace-status")))));
         stagePanel.Children.Add(Button("Stage copy",()=>ProfileAction("stage")));
         stagePanel.Children.Add(Button("Stage status",()=>ProfileAction("stage-status")));
         stagePanel.Children.Add(Button("Export loader plan",()=>ProfileAction("stage-config")));
@@ -431,9 +432,13 @@ public sealed class MainWindow:Window
         await ClickHeadless("Enable");
         var row=(mods.ItemsSource as PackageRow[])?.Single();
         if(row?.Enabled!=true) throw new IOException("UI did not refresh enabled package.");
+        await ClickHeadless("Verify plan");
+        if(!resultHeadline.Text!.Contains("Plan valid"))throw new IOException("Plan summary missing.");
         await ClickHeadless("Stage copy");
         using var staged=JsonDocument.Parse(details.Text??"");
         var rev=staged.RootElement.GetProperty("revision").GetString();
+        await ClickHeadless("Workspace storage");
+        using(var storage=JsonDocument.Parse(details.Text??""))if(storage.RootElement.GetProperty("totalOwnedBytes").GetInt64()<=0||!resultHeadline.Text!.Contains("Workspace storage"))throw new IOException("Workspace storage summary failed.");
         await ClickHeadless("Export loader plan");
         using(var config=JsonDocument.Parse(details.Text??""))
             if(config.RootElement.GetProperty("plan").GetProperty("settings").GetProperty("Enabled").GetString()!="false")

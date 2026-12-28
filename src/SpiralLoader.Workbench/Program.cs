@@ -155,7 +155,7 @@ static partial class Workbench
     {
         try
         {
-            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|list-authored|package-authored <id>|verify-authored-package <id>|import-authored-package <absolute-zip>|read-authored <id>|edit-authored <id> <version> <name> <description> [expected-hash]|create-resource <id> <archive>|add-original-resource <id> <absolute-file> <entry>|inspect-wad <absolute-file> [search] [offset]|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|add-authored <profile> <id>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets|export-resources|verify-resources <profile>|inspect-original <profile> <target> <entry> [expected-revision]|match-wad <profile> <target> <absolute-file>|build-wad|verify-wad <profile> <target> [expected-revision]");
+            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|workspace-status|list-authored|package-authored <id>|verify-authored-package <id>|import-authored-package <absolute-zip>|read-authored <id>|edit-authored <id> <version> <name> <description> [expected-hash]|create-resource <id> <archive>|add-original-resource <id> <absolute-file> <entry>|inspect-wad <absolute-file> [search] [offset]|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|add-authored <profile> <id>|enable|disable|refresh|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback|stage-config|stage-assets|export-resources|verify-resources <profile>|inspect-original <profile> <target> <entry> [expected-revision]|match-wad <profile> <target> <absolute-file>|build-wad|verify-wad <profile> <target> [expected-revision]");
             string root=Path.GetFullPath(args[0]), cmd=args[1];
             if(cmd=="init")
             {
@@ -172,6 +172,7 @@ static partial class Workbench
             if(cmd is "package-authored" or "verify-authored-package"){Require(args.Length==3,"Select an authored pack id.");return PackageAuthored(root,args[2],cmd=="verify-authored-package");}
             if(cmd=="read-authored"){Require(args.Length==3,"read-authored requires an authored pack id.");return ReadAuthoredMetadata(root,args[2]);}
             if(cmd=="edit-authored"){Require(args.Length is 6 or 7,"edit-authored requires a pack id, version, name and description.");return EditAuthoredMetadata(root,args[2],args[3],args[4],args[5],args.Length==7?args[6]:null);}
+            if(cmd=="workspace-status"){Require(args.Length==2,"workspace-status takes no arguments.");return WorkspaceStatus(root);}
             if(cmd=="list-authored"){Require(args.Length==2,"list-authored takes no arguments.");return ListAuthoredPacks(root);}
             if(cmd=="inspect-wad"){Require(args.Length is >=3 and <=5,"inspect-wad requires a local file and optional search/page offset.");int skip=0;Require(args.Length<5||int.TryParse(args[4],out skip),"Invalid page offset.");return InspectWad(args[2],args.Length>=4?args[3]:"",skip);}
             if(cmd=="add-original-resource"){Require(args.Length==5,"Choose a pack id, original source and relative entry.");return AddOriginalResource(root,args[2],args[3],args[4]);}

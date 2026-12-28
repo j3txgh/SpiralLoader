@@ -6,13 +6,26 @@ namespace SpiralLoader.Workbench.Desktop;
 internal sealed record ResultPresentation(string Headline,string[] Rows)
 {
     static string Text(JsonElement e,string key,string fallback="") => e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(key,out var value)?value.ToString():fallback;
-    static int Number(JsonElement e,string key) => e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(key,out var value)&&value.TryGetInt32(out int n)?n:0;
+    static int Number(JsonElement e,string key) => e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(key,out var value)&&value.ValueKind==JsonValueKind.Number&&value.TryGetInt32(out int n)?n:0;
+    static long Long(JsonElement e,string key) => e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(key,out var value)&&value.ValueKind==JsonValueKind.Number&&value.TryGetInt64(out long n)?n:0;
+    static string MiB(long bytes)=>$"{bytes/(1024d*1024d):0.00} MiB";
     static JsonElement[] Array(JsonElement e,string key) => e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(key,out var value)&&value.ValueKind==JsonValueKind.Array?value.EnumerateArray().ToArray():[];
     static bool Has(JsonElement e,string key)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(key,out _);
 
     public static ResultPresentation From(JsonElement result)
     {
         var entries=Array(result,"entries");
+        if(Has(result,"stores")){
+            var stores=Array(result,"stores");
+            return new("Workspace storage: "+MiB(Long(result,"totalOwnedBytes"))+" retained.",stores.Select(x=>
+                $"{Text(x,"name")}: {MiB(Long(x,"bytes"))}"+(Long(x,"capBytes")>0?$" / {MiB(Long(x,"capBytes"))} cap":"")+" | "+Text(x,"files")+" files"+
+                (Text(x,"overCap")=="True"?" | OVER CAP":"")).Append("No automatic deletion.").ToArray());
+        }
+        if(Has(result,"errors")&&Has(result,"enabled")){
+            var errors=Array(result,"errors");var enabled=Array(result,"enabled");
+            var rows=errors.Select(e=>e.ToString()).Concat(enabled.Select(e=>$"Enabled: {Text(e,"Id")} | {Text(e,"Version")}")).ToArray();
+            return new(Text(result,"valid")=="True"?$"Plan valid: {enabled.Length} enabled packages.":$"Plan blocked: {errors.Length} validation issues.",rows);
+        }
         if(Has(result,"exactReplacements")) {
             int exact=Number(result,"exactReplacements"),added=Number(result,"newEntries"),blocked=entries.Length-exact-added;
             return new($"{exact} exact replacements | {added} new names | {blocked} blocked. Metadata only.",entries.Select(e=>$"{Text(e,"status")}  |  {Text(e,"entryPath")}  |  {Text(e,"modId")}").ToArray());
@@ -42,7 +55,13 @@ internal sealed record ResultPresentation(string Headline,string[] Rows)
         }
         if(Has(result,"resourcePath"))return new("Original resource added. Review edits before staging the changed pack.",["Entry: "+Text(result,"entry"),Text(result,"resourcePath"),"SHA-256: "+Text(result,"sha256"),"Existing stages and profiles are unchanged."]);
         if(Has(result,"assetsFolder"))return new("Resource pack created. Add your own files, then add and enable the package.",[Text(result,"folder"),"Assets: "+Text(result,"assetsFolder"),"Target: "+Text(result,"archive")]);
-        if(Has(result,"modsDirectory"))return new("Staged revision is ready for local verification.",["Revision: "+Text(result,"revision"),Text(result,"modsDirectory"),"No changes to the original game."]);
+        if(Has(result,"modsDirectory")){
+            int count=Has(result,"packageCount")?Number(result,"packageCount"):Array(result,"packages").Length;
+            var rows=new List<string>{"Revision: "+Text(result,"revision"),Text(result,"modsDirectory")};
+            if(Has(result,"stageStoreBytes"))rows.Add("Retained stage storage: "+MiB(Long(result,"stageStoreBytes")));
+            rows.Add("No changes to the original game.");
+            return new($"Verified staged copy: {count} packages.",rows.ToArray());
+        }
         if(Has(result,"planPath"))return new("Disabled loader configuration exported.",[Text(result,"planPath"),"Explicitly review before enabling anything."]);
         if(Has(result,"current"))return new("Profile saved. Review enabled packages before staging.",Array(result,"current").Select(e=>$"{Text(e,"Id")}  |  {Text(e,"Version")}  |  {(Text(e,"Enabled")=="True"?"Enabled":"Disabled")}").ToArray());
         return new("Action complete. Technical details are available below.",[]);
