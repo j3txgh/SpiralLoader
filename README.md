@@ -1,4 +1,4 @@
-# SpiralLoader
+# SpiralLoader (now back in development!)
 
 **An experimental, Fabric-inspired mod loader and public mod API for [Imlight](https://github.com/Revive101/Imlight), an open-source private-server framework for a legacy online game.**
 
@@ -116,4 +116,4 @@ Thanks to **Revive101** for Imlight and **ljste** for [Spiral Shuffle](https://g
 
 ## AI-Assisted Development
 
-SpiralLoader is directed and maintained by a human, with substantial AI assistance from **Claude Opus 5.5**, **Claude Sonnet 5.5**, and **OpenAI GPT-6 Luna High** for implementation, debugging, testing, and documentation. AI assistance contributed substantially to the work; this project does not claim that every line was independently human-authored. Maintainers review and remain responsible for the project and its releases.
+SpiralLoader is directed and maintained by a human, with substantial AI assistance from **various AI models** for implementation, debugging, testing, and documentation. AI assistance contributed substantially to the work; this project does not claim that every line was independently human-authored. Maintainers review and remain responsible for the project and its releases.
