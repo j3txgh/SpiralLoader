@@ -14,6 +14,8 @@ using Avalonia.Threading;
 using Avalonia.Interactivity;
 using Avalonia.Themes.Fluent;
 using System.Text.Json;
+using System.Security.Cryptography;
+using Avalonia.Media.Imaging;
 
 namespace SpiralLoader.Workbench.Desktop;
 
@@ -31,7 +33,8 @@ internal static class Program
             if(workflow>=0) {
                 if(workflow+2>=args.Length) throw new ArgumentException("Headless workflow requires a new local workspace and first-party package directory.");
                 int archive=Array.IndexOf(args,"--archive");
-                var demo=window.RunHeadlessWorkflow(args[workflow+1],args[workflow+2],archive>=0&&archive+1<args.Length?args[archive+1]:null);
+                int preview=Array.IndexOf(args,"--preview-resource");
+                var demo=window.RunHeadlessWorkflow(args[workflow+1],args[workflow+2],archive>=0&&archive+1<args.Length?args[archive+1]:null,preview>=0&&preview+1<args.Length?args[preview+1]:null);
                 var until=DateTime.UtcNow.AddMinutes(3);
                 while(!demo.IsCompleted&&DateTime.UtcNow<until) {
                     Dispatcher.UIThread.RunJobs();
@@ -108,6 +111,9 @@ public sealed class MainWindow:Window
     readonly ListBox mods=new(){MinHeight=0,Background=new SolidColorBrush(Color.Parse("#1C192A"))};
     readonly TextBlock status=new(){Text="Choose or initialize a local workspace. Nothing starts automatically.",TextWrapping=TextWrapping.Wrap};
     readonly TextBlock resultHeadline=new(){Text="Choose an action to inspect a result.",TextWrapping=TextWrapping.Wrap,FontWeight=FontWeight.SemiBold};
+    readonly Image texturePreview=new(){MaxHeight=120,MaxWidth=250,Stretch=Stretch.Uniform,IsVisible=false};
+    Bitmap? previewBitmap;
+    readonly TextBlock texturePreviewNote=new(){IsVisible=false,FontSize=12,TextWrapping=TextWrapping.Wrap};
     readonly ListBox resultRows=new(){MinHeight=0,MaxHeight=220,Background=new SolidColorBrush(Color.Parse("#1C192A"))};
     readonly Expander rawResult=new(){Header="Technical details / JSON",IsExpanded=false};
     readonly TextBox details=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=48};
@@ -266,11 +272,11 @@ public sealed class MainWindow:Window
         }
         main.Children.Add(buttons);Grid.SetRow(buttons,2);
         var dh=Heading("Latest result");main.Children.Add(dh);Grid.SetRow(dh,3);
-        var resultPanel=new Grid { RowDefinitions=new RowDefinitions("Auto,*,Auto"),RowSpacing=6 };
+        var resultPanel=new Grid { RowDefinitions=new RowDefinitions("Auto,Auto,*,Auto"),RowSpacing=6 };
         resultRows.ItemTemplate=new FuncDataTemplate<string>((item,_)=>new TextBlock{Text=item,TextWrapping=TextWrapping.Wrap,HorizontalAlignment=HorizontalAlignment.Stretch});
         ScrollViewer.SetHorizontalScrollBarVisibility(resultRows,Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
-        resultPanel.Children.Add(resultHeadline);resultPanel.Children.Add(resultRows);Grid.SetRow(resultRows,1);
-        details.MaxHeight=140;rawResult.Content=details;resultPanel.Children.Add(rawResult);Grid.SetRow(rawResult,2);
+        resultPanel.Children.Add(resultHeadline);var previewPanel=new StackPanel{Spacing=4};previewPanel.Children.Add(texturePreview);previewPanel.Children.Add(texturePreviewNote);resultPanel.Children.Add(previewPanel);Grid.SetRow(previewPanel,1);resultPanel.Children.Add(resultRows);Grid.SetRow(resultRows,2);
+        details.MaxHeight=140;rawResult.Content=details;resultPanel.Children.Add(rawResult);Grid.SetRow(rawResult,3);
         var resultScroll=new ScrollViewer{Content=resultPanel,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
         main.Children.Add(resultScroll);Grid.SetRow(resultScroll,4);
         AddGrid(work,Card(main),1);
@@ -279,8 +285,9 @@ public sealed class MainWindow:Window
         footer.Children.Add(status);
         footer.Children.Add(new TextBlock{Text="Local only · No game, server, or mod process is launched by this workbench.",Foreground=new SolidColorBrush(Color.Parse("#B8B2CA")),FontSize=12,TextWrapping=TextWrapping.Wrap});
         root.Children.Add(footer);Grid.SetRow(footer,4);
-        Content=root;
-        workspace.TextChanged+=(_,_)=>{latestResult=null;ClearOriginalEdit();ClearWadTargets();authoredPacks.ItemsSource=Array.Empty<string>();authoredPacks.SelectedItem=null;resourceId.Text="";profiles.ItemsSource=Array.Empty<string>();profiles.SelectedItem=null;mods.ItemsSource=Array.Empty<PackageRow>();};
+        RenderOptions.SetBitmapInterpolationMode(texturePreview,BitmapInterpolationMode.None);
+        Content=root;Closed+=(_,_)=>ClearTexturePreview();
+        workspace.TextChanged+=(_,_)=>{ClearTexturePreview();latestResult=null;ClearOriginalEdit();ClearWadTargets();authoredPacks.ItemsSource=Array.Empty<string>();authoredPacks.SelectedItem=null;resourceId.Text="";profiles.ItemsSource=Array.Empty<string>();profiles.SelectedItem=null;mods.ItemsSource=Array.Empty<PackageRow>();};
         resourceId.TextChanged+=(_,_)=>{activeAuthorPack.Text=string.IsNullOrWhiteSpace(resourceId.Text)?"No pack selected":"Pack: "+resourceId.Text;if(editPack!=resourceId.Text)ClearOriginalEdit();};
         stagedWadTargets.SelectionChanged+=(_,_)=>RefreshStagedEntries();
         stagedEntryFilter.TextChanged+=(_,_)=>RefreshStagedEntries();
@@ -300,11 +307,50 @@ public sealed class MainWindow:Window
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(WorkbenchCommandException e) when(e.Result is JsonElement result) {status.Text=label+" failed. "+e.Message;PresentResult(result);}
-        catch(Exception e){latestResult=null;status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
+        catch(Exception e){ClearTexturePreview();latestResult=null;status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
         finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;portableZip.IsEnabled=true;backupVersions.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;}
     }
     void PresentResult(JsonElement result) {
-        latestResult=result.Clone();details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
+        ClearTexturePreview();latestResult=result.Clone();details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
+    }
+    void ClearTexturePreview(){
+        texturePreview.Source=null;texturePreview.IsVisible=false;texturePreviewNote.IsVisible=false;
+        previewBitmap?.Dispose();previewBitmap=null;
+    }
+    void ShowOriginalTexturePreview(JsonElement result)
+    {
+        ClearTexturePreview();
+        if(!result.TryGetProperty("texture",out var texture)||texture.GetProperty("format").GetString()!="PNG"||
+            texture.GetProperty("headerStatus").GetString()!="header-valid")return;
+        texturePreviewNote.IsVisible=true;
+        try{
+            int width=texture.GetProperty("width").GetInt32(),height=texture.GetProperty("height").GetInt32();
+            long size=result.GetProperty("bytes").GetInt64();
+            if(width>2048||height>2048||size>8*1024*1024){texturePreviewNote.Text="PNG is too large for the bounded original-file preview.";return;}
+            string file=Path.GetFullPath(result.GetProperty("originalPath").GetString()!);
+            string stage=Path.GetFullPath(Path.Combine(workspace.Text??"","staged",result.GetProperty("profile").GetString()!,result.GetProperty("revision").GetString()!,"mods"));
+            string relative=Path.GetRelativePath(stage,file);
+            if(relative==".."||relative.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal)||Path.IsPathFullyQualified(relative))
+                throw new IOException("Original preview path is outside the selected stage.");
+            for(DirectoryInfo? dir=new(Path.GetDirectoryName(file)!);dir!=null;dir=dir.Parent)
+                if((dir.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked preview path.");
+            if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked preview file.");
+            byte[] bytes;
+            using(var input=File.OpenRead(file)){
+                if(input.Length!=size)throw new IOException("Preview file changed.");
+                bytes=new byte[(int)size];input.ReadExactly(bytes);
+                if(input.ReadByte()!=-1)throw new IOException("Preview file changed.");
+            }
+            string sha=Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            if(sha!=result.GetProperty("sha256").GetString())throw new IOException("Preview file hash changed.");
+            using var data=new MemoryStream(bytes,false);
+            var bitmap=new Bitmap(data);
+            if(bitmap.PixelSize.Width!=width||bitmap.PixelSize.Height!=height){bitmap.Dispose();throw new IOException("Decoded image dimensions differ from the verified header.");}
+            previewBitmap=bitmap;texturePreview.Source=bitmap;texturePreview.IsVisible=true;
+            texturePreviewNote.Text=$"Original staged PNG preview: {width} x {height}. Not a native game render.";
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException){
+            texturePreviewNote.Text="Original PNG preview unavailable: "+e.Message;
+        }
     }
     async Task BrowseWorkspace() {
         var chosen=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose an existing workbench workspace",AllowMultiple=false});
@@ -423,7 +469,7 @@ public sealed class MainWindow:Window
         if(CurrentProfile is not string profile||stagedWadTargets.SelectedItem is not string target||stagedEntries.SelectedItem is not string entry||
             wadTargetWorkspace!=workspace.Text||wadTargetProfile!=profile||wadTargetRevision==null)
             throw new InvalidOperationException("Load staged archive targets and select an original entry first.");
-        var result=await Client.Run("inspect-original",profile,target,entry,wadTargetRevision);PresentResult(result);
+        var result=await Client.Run("inspect-original",profile,target,entry,wadTargetRevision);PresentResult(result);ShowOriginalTexturePreview(result);
     });
     void ClearWadTargets() {
         knownEntries=[];stagedEntries.ItemsSource=Array.Empty<string>();stagedEntries.SelectedItem=null;stagedEntryCount.Text="Load staged archive targets first.";
@@ -500,7 +546,7 @@ public sealed class MainWindow:Window
         taskPages.SelectedItem=page;Dispatcher.UIThread.RunJobs();Measure(new Size(Width,Height));Arrange(new Rect(0,0,Width,Height));
         if(taskPages.SelectedItem!=page)throw new IOException("Task page selection failed.");
     }
-    internal async Task RunHeadlessWorkflow(string path,string package,string? archive) {
+    internal async Task RunHeadlessWorkflow(string path,string package,string? archive,string? previewResource) {
         workspace.Text=path;
         await ClickHeadless("Initialize");
         profileName.Text="demo-profile"; await ClickHeadless("Create profile");
@@ -627,6 +673,15 @@ public sealed class MainWindow:Window
             if(importedPack.RootElement.GetProperty("packageSha256").GetString()!=packageHash||
                 resourceId.Text!="my-resources"||CurrentProfile!=null||!resultHeadline.Text!.Contains("Imported data-only pack"))
                 throw new IOException("Portable ZIP import did not preserve the package or isolation.");
+        }
+        if(previewResource!=null){
+            originalFile.Text=previewResource;originalEntry.Text="preview.png";await ClickHeadless("Add original resource");
+            profileName.Text="preview-profile";await ClickHeadless("Create profile");await ClickHeadless("Add pack to profile");
+            mods.SelectedItem=(mods.ItemsSource as PackageRow[])?.Single(row=>row.Id=="my-resources");
+            await ClickHeadless("Enable");await ClickHeadless("Stage copy");await ClickHeadless("Load staged archive targets");
+            stagedEntryFilter.Text="preview.png";RefreshStagedEntries();await ClickHeadless("Inspect original resource");
+            if(previewBitmap==null||previewBitmap.PixelSize.Width!=2||previewBitmap.PixelSize.Height!=1||!texturePreview.IsVisible)
+                throw new IOException("Verified original PNG preview failed.");
         }
         Console.WriteLine("Workbench desktop buttons, actual bundled CLI, stage plan, disable and rollback passed headlessly.");
     }

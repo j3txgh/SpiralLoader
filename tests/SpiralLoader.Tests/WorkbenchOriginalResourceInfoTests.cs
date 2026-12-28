@@ -9,7 +9,7 @@ namespace SpiralLoader.Tests;
 
 public sealed class WorkbenchOriginalResourceInfoTests
 {
-    static byte[] MakePng()
+    internal static byte[] MakePng()
     {
         using var stream=new MemoryStream();
         stream.Write(new byte[]{137,80,78,71,13,10,26,10});

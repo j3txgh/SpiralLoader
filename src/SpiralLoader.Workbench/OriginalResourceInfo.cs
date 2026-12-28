@@ -58,14 +58,15 @@ static partial class Workbench
         var resource=matches[0];
         Require(PathRules.IsSafeRelativePath(resource.source),"Invalid staged source path.");
         string mods=SafeDir(Path.Combine(root,revision,"mods"));
-        using var stream=File.OpenRead(SafeFile(Path.Combine(mods,resource.source)));
+        string originalPath=SafeFile(Path.Combine(mods,resource.source));
+        using var stream=File.OpenRead(originalPath);
         Require(stream.Length==resource.bytes,"Staged resource size changed.");
         byte[] header=new byte[(int)Math.Min(148,stream.Length)];stream.ReadExactly(header);stream.Position=0;
         string sha=Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
         Require(sha==resource.sha256,"Staged resource hash changed.");
         var texture=TextureHeader(entry,header);
         VerifyStage(root,revision);
-        Print(new{profile,revision,target,entry,resource.modId,resource.bytes,resource.sha256,texture,
+        Print(new{profile,revision,target,entry,resource.modId,resource.bytes,resource.sha256,texture,originalPath,
             scope="Read-only original staged resource header inspection. No extraction from game archives, texture decoding or compatibility claim."});
         return 0;
     }
