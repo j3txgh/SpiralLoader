@@ -78,3 +78,16 @@ first-party original battle arrangement in a disabled private variant of an
 existing arena. The actual managed Ahziael Manager share parser accepted the
 file in an empty isolated preflight (1 accepted, 0 skipped; no files written by parsing). Actual isolated import then wrote the disabled variant and a backup ZIP; no existing install was touched.
 No native gameplay test, entrance or new map/world is claimed.
+A second first-party example, [Meridian Mend](../examples/MeridianMend/README.md),
+defines a custom two-pip self-heal and a stat-free amulet carrying the
+card. The actual manager import and actual CoreLib card/gear parsers
+preserved the definition in an isolated directory. This is an authored
+server effect using existing Pixie client presentation, not a novel
+client asset or a verified in-game cast.
+
+Native local testing must use a separate install/database and stay private.
+The manager's `GameDataServer` supports already installed BYOD files
+via loopback; however the pinned Director's `TcpListenerActor` explicitly
+binds game listeners to all IPv4 interfaces, so setting an advertised
+address alone does not prove an isolated listener. Do not start a test
+instance until network isolation and normal account setup are verified.
