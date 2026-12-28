@@ -40,6 +40,8 @@ internal static class Program
                 if(!demo.IsCompleted) throw new IOException("Headless workflow timed out.");
                 demo.GetAwaiter().GetResult();
             }
+            int task=Array.IndexOf(args,"--task");
+            if(task>=0&&task+1<args.Length)window.SelectHeadlessTask(args[task+1]);
             int capture=Array.IndexOf(args,"--capture");
             if(capture>=0&&capture+1<args.Length) {
                 AvaloniaHeadlessPlatform.ForceRenderTimerTick(1);
@@ -83,13 +85,15 @@ public sealed class MainWindow:Window
     string? wadTargetWorkspace,wadTargetProfile,wadTargetRevision;
     int? wadNext; string? previousWad,previousSearch;
     readonly ComboBox profiles=new(){MinWidth=130,HorizontalAlignment=HorizontalAlignment.Stretch};
-    readonly ListBox mods=new(){MinHeight=48,Background=new SolidColorBrush(Color.Parse("#1C192A"))};
+    readonly ListBox mods=new(){MinHeight=0,Background=new SolidColorBrush(Color.Parse("#1C192A"))};
     readonly TextBlock status=new(){Text="Choose or initialize a local workspace. Nothing starts automatically.",TextWrapping=TextWrapping.Wrap};
     readonly TextBlock resultHeadline=new(){Text="Choose an action to inspect a result.",TextWrapping=TextWrapping.Wrap,FontWeight=FontWeight.SemiBold};
     readonly ListBox resultRows=new(){MinHeight=0,MaxHeight=220,Background=new SolidColorBrush(Color.Parse("#1C192A"))};
     readonly Expander rawResult=new(){Header="Technical details / JSON",IsExpanded=false};
     readonly TextBox details=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=48};
     readonly List<Button> actions=[];
+    readonly TabControl taskPages=new(){HorizontalAlignment=HorizontalAlignment.Stretch};
+    readonly Dictionary<Button,TabItem> actionPages=[];
     bool busy;
     string? CurrentProfile=>profiles.SelectedItem as string;
     PackageRow? CurrentMod=>mods.SelectedItem as PackageRow;
@@ -100,63 +104,82 @@ public sealed class MainWindow:Window
         Title="SpiralLoader | Mod Workbench"; Width=1050;Height=730;MinWidth=740;MinHeight=520;
         Background=new SolidColorBrush(Color.Parse("#181525"));
         AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts"); AutomationProperties.SetName(stagedWadTargets,"Reviewed staged archive target");
-        var root=new Grid{Margin=new Thickness(22),RowDefinitions=new RowDefinitions("Auto,Auto,*,Auto")};
+        var root=new Grid{Margin=new Thickness(18),RowDefinitions=new RowDefinitions("Auto,Auto,Auto,*,Auto")};
         var header=new StackPanel{Spacing=4};
         header.Children.Add(new TextBlock{Text="SPIRALLOADER",FontSize=13,FontWeight=FontWeight.SemiBold,Foreground=new SolidColorBrush(Color.Parse("#C5A76A"))});
-        header.Children.Add(new TextBlock{Text="Mod workbench",FontSize=30,FontWeight=FontWeight.SemiBold});
+        header.Children.Add(new TextBlock{Text="Mod workbench",FontSize=28,FontWeight=FontWeight.SemiBold});
         header.Children.Add(new TextBlock{Text="Build profiles. Review packages. Stage and recover without changing the original game.",TextWrapping=TextWrapping.Wrap,Foreground=new SolidColorBrush(Color.Parse("#B8B2CA"))});
         root.Children.Add(header);Grid.SetRow(header,0);
-        var workspaceRow=new Grid{Margin=new Thickness(0,18,0,14),ColumnDefinitions=new ColumnDefinitions("*,Auto,Auto,Auto"),ColumnSpacing=8};
+        var workspaceRow=new Grid{Margin=new Thickness(0,14,0,8),ColumnDefinitions=new ColumnDefinitions("*,Auto,Auto,Auto"),ColumnSpacing=8};
         workspaceRow.Children.Add(workspace);
         AddGrid(workspaceRow,Button("Browse",BrowseWorkspace),1);
         AddGrid(workspaceRow,Button("Initialize",()=>Action("Initialize",async()=>{await Client.Run("init");await RefreshProfiles();})),2);
         AddGrid(workspaceRow,Button("Refresh",()=>Action("Refresh",RefreshProfiles)),3);
         root.Children.Add(workspaceRow);Grid.SetRow(workspaceRow,1);
 
+        var profileRow=new Grid{Margin=new Thickness(0,0,0,12),ColumnDefinitions=new ColumnDefinitions("Auto,*,*,Auto"),ColumnSpacing=8};
+        profileRow.Children.Add(new TextBlock{Text="Profile",VerticalAlignment=VerticalAlignment.Center,FontWeight=FontWeight.SemiBold});
+        AddGrid(profileRow,profiles,1);AddGrid(profileRow,profileName,2);
+        AddGrid(profileRow,Button("Create profile",()=>Action("Create profile",async()=>{var name=profileName.Text??"";await Client.Run("create",name);await RefreshProfiles(name);})),3);
+        root.Children.Add(profileRow);Grid.SetRow(profileRow,2);
         var work=new Grid{ColumnDefinitions=new ColumnDefinitions("260,*"),ColumnSpacing=14};
-        var sidebar=new StackPanel{Spacing=9,Margin=new Thickness(0,0,8,0)};
-        sidebar.Children.Add(Heading("Profiles"));sidebar.Children.Add(profiles);
-        var create=new Grid{ColumnDefinitions=new ColumnDefinitions("*,Auto"),ColumnSpacing=6};create.Children.Add(profileName);
-        AddGrid(create,Button("Create",()=>Action("Create profile",async()=>{var name=profileName.Text??"";await Client.Run("create",name);await RefreshProfiles(name);})),1);
-        sidebar.Children.Add(create);
-        sidebar.Children.Add(new Separator());
-        sidebar.Children.Add(Heading("Profile actions"));
-        sidebar.Children.Add(Button("Verify plan",()=>ProfileAction("plan")));
-        sidebar.Children.Add(Button("Stage copy",()=>ProfileAction("stage")));
-        sidebar.Children.Add(Button("Stage status",()=>ProfileAction("stage-status")));
-        sidebar.Children.Add(Button("Export loader plan",()=>ProfileAction("stage-config")));
-        sidebar.Children.Add(Button("Preview resources",()=>ProfileAction("stage-assets")));
-        sidebar.Children.Add(Button("Export client resources",()=>ProfileAction("export-resources")));
-        sidebar.Children.Add(Button("Verify resource export",()=>ProfileAction("verify-resources")));
-        sidebar.Children.Add(Button("Undo profile change",()=>ProfileAction("rollback")));
-        sidebar.Children.Add(Button("Restore prior stage",()=>ProfileAction("stage-rollback")));
-        sidebar.Children.Add(new Separator());
-        sidebar.Children.Add(Heading("Create a resource pack"));
-        sidebar.Children.Add(resourceId); sidebar.Children.Add(archiveTarget);
-        sidebar.Children.Add(Button("Create pack folder",()=>Action("Create resource pack",async()=>{ var result=await Client.Run("create-resource",resourceId.Text??"",archiveTarget.Text??""); PresentResult(result); })));
-        sidebar.Children.Add(new Separator());
-        sidebar.Children.Add(Heading("Original resource archive"));
-        sidebar.Children.Add(new TextBlock{Text="Only your staged mod files, never a replacement for a game archive.",TextWrapping=TextWrapping.Wrap,FontSize=12});
-        sidebar.Children.Add(Button("Load staged archive targets",LoadWadTargets));
-        sidebar.Children.Add(stagedWadTargets);
-        sidebar.Children.Add(Button("Build original test WAD",()=>OriginalWadAction(false)));
-        sidebar.Children.Add(Button("Verify original test WAD",()=>OriginalWadAction(true)));
-        sidebar.Children.Add(new Separator());
-        sidebar.Children.Add(Heading("Inspect a local archive"));
-        sidebar.Children.Add(wadFile); sidebar.Children.Add(Button("Browse WAD",BrowseWad));
-        sidebar.Children.Add(wadSearch); sidebar.Children.Add(Button("Search archive",()=>InspectWadPage(false)));
-        sidebar.Children.Add(Button("Next archive page",()=>InspectWadPage(true)));
-        sidebar.Children.Add(Button("Check staged targets",()=>Action("Check staged archive targets",async()=>{
-            if(CurrentProfile is not string profile) throw new InvalidOperationException("Select a staged profile.");
-            var result=await Client.Run("match-wad",profile,archiveTarget.Text??"",wadFile.Text??""); PresentResult(result);
+        StackPanel Section(string heading,string guide) {
+            var panel=new StackPanel{Spacing=7,Margin=new Thickness(0,6,4,0)};
+            panel.Children.Add(Heading(heading));
+            panel.Children.Add(new TextBlock{Text=guide,TextWrapping=TextWrapping.Wrap,FontSize=12,Foreground=new SolidColorBrush(Color.Parse("#B8B2CA"))});
+            return panel;
+        }
+        TabItem Page(string label,StackPanel panel) {
+            var tab=new TabItem{Header=new TextBlock{Text=label,FontSize=15},Padding=new Thickness(8,5),MinWidth=0,MinHeight=32,Content=new ScrollViewer{Content=panel,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto}};
+            foreach(var button in panel.Children.OfType<Button>())actionPages.Add(button,tab);
+            return tab;
+        }
+        var stagePanel=Section("Review and stage","Check the enabled packages, stage a copy, or restore a previous selection.");
+        stagePanel.Children.Add(Button("Verify plan",()=>ProfileAction("plan")));
+        stagePanel.Children.Add(Button("Stage copy",()=>ProfileAction("stage")));
+        stagePanel.Children.Add(Button("Stage status",()=>ProfileAction("stage-status")));
+        stagePanel.Children.Add(Button("Export loader plan",()=>ProfileAction("stage-config")));
+        stagePanel.Children.Add(Button("Undo profile change",()=>ProfileAction("rollback")));
+        stagePanel.Children.Add(Button("Restore prior stage",()=>ProfileAction("stage-rollback")));
+
+        var packPanel=Section("Resource packs","Create a pack using your own resources, then add it to the profile and stage it.");
+        packPanel.Children.Add(resourceId);packPanel.Children.Add(archiveTarget);
+        packPanel.Children.Add(Button("Create pack folder",()=>Action("Create resource pack",async()=>{var result=await Client.Run("create-resource",resourceId.Text??"",archiveTarget.Text??"");PresentResult(result);})));
+        packPanel.Children.Add(new Separator());
+        packPanel.Children.Add(Button("Preview resources",()=>ProfileAction("stage-assets")));
+        packPanel.Children.Add(Button("Export client resources",()=>ProfileAction("export-resources")));
+        packPanel.Children.Add(Button("Verify resource export",()=>ProfileAction("verify-resources")));
+
+        var archivePanel=Section("Archive tools","Select a reviewed target to export your own files. No installed game files are changed.");
+        archivePanel.Children.Add(Button("Load staged archive targets",LoadWadTargets));
+        archivePanel.Children.Add(stagedWadTargets);
+        archivePanel.Children.Add(Button("Build original test WAD",()=>OriginalWadAction(false)));
+        archivePanel.Children.Add(Button("Verify original test WAD",()=>OriginalWadAction(true)));
+        archivePanel.Children.Add(new Separator());
+        archivePanel.Children.Add(Heading("Inspect a local archive"));
+        archivePanel.Children.Add(wadFile);archivePanel.Children.Add(Button("Browse WAD",BrowseWad));
+        archivePanel.Children.Add(wadSearch);archivePanel.Children.Add(Button("Search archive",()=>InspectWadPage(false)));
+        archivePanel.Children.Add(Button("Next archive page",()=>InspectWadPage(true)));
+        archivePanel.Children.Add(Button("Check staged targets",()=>Action("Check staged archive targets",async()=>{
+            if(CurrentProfile is not string profile||stagedWadTargets.SelectedItem is not string target||
+                wadTargetWorkspace!=workspace.Text||wadTargetProfile!=profile)
+                throw new InvalidOperationException("Load staged archive targets and select one first.");
+            var stage=await Client.Run("stage-status",profile);
+            if(stage.GetProperty("revision").GetString()!=wadTargetRevision){
+                ClearWadTargets();throw new InvalidOperationException("Stage changed; load staged archive targets again.");
+            }
+            var result=await Client.Run("match-wad",profile,target,wadFile.Text??"");PresentResult(result);
         })));
-        var sideScroll=new ScrollViewer{Content=sidebar,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
-        work.Children.Add(Card(sideScroll));
-        var main=new Grid{RowDefinitions=new RowDefinitions("Auto,0.7*,Auto,Auto,1.3*"),RowSpacing=7};
+        taskPages.ItemsSource=new[]{Page("Stage",stagePanel),Page("Packs",packPanel),Page("WAD",archivePanel)};
+        taskPages.SelectedIndex=0;AutomationProperties.SetName(taskPages,"Workbench tasks");
+        work.Children.Add(Card(taskPages));
+
+        var main=new Grid{RowDefinitions=new RowDefinitions("Auto,0.4*,Auto,Auto,1.6*"),RowSpacing=7};
+        main.RowDefinitions[1].MinHeight=44;
         var modHeading=Heading("Packages");main.Children.Add(modHeading);
         main.Children.Add(mods);Grid.SetRow(mods,1);
         var buttons=new WrapPanel{Orientation=Orientation.Horizontal};
-        foreach(var b in new[]{Button("Add folder",AddFolder),Button("Enable",()=>ModAction("enable")),Button("Disable",()=>ModAction("disable")),Button("Refresh reviewed bytes",()=>ModAction("refresh")),Button("Remove",()=>ModAction("remove"))}) {
+        foreach(var b in new[]{Button("Add folder",AddFolder),Button("Enable",()=>ModAction("enable")),Button("Disable",()=>ModAction("disable")),Button("Review edits",()=>ModAction("refresh")),Button("Remove",()=>ModAction("remove"))}) {
             b.Margin=new Thickness(0,0,6,6);buttons.Children.Add(b);
         }
         main.Children.Add(buttons);Grid.SetRow(buttons,2);
@@ -169,13 +192,13 @@ public sealed class MainWindow:Window
         var resultScroll=new ScrollViewer{Content=resultPanel,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
         main.Children.Add(resultScroll);Grid.SetRow(resultScroll,4);
         AddGrid(work,Card(main),1);
-        root.Children.Add(work);Grid.SetRow(work,2);
-        var footer=new StackPanel{Spacing=5,Margin=new Thickness(0,14,0,0)};
+        root.Children.Add(work);Grid.SetRow(work,3);
+        var footer=new StackPanel{Spacing=5,Margin=new Thickness(0,10,0,0)};
         footer.Children.Add(status);
         footer.Children.Add(new TextBlock{Text="Local only · No game, server, or mod process is launched by this workbench.",Foreground=new SolidColorBrush(Color.Parse("#B8B2CA")),FontSize=12,TextWrapping=TextWrapping.Wrap});
-        root.Children.Add(footer);Grid.SetRow(footer,3);
+        root.Children.Add(footer);Grid.SetRow(footer,4);
         Content=root;
-        workspace.TextChanged+=(_,_)=>ClearWadTargets();
+        workspace.TextChanged+=(_,_)=>{ClearWadTargets();profiles.ItemsSource=Array.Empty<string>();profiles.SelectedItem=null;mods.ItemsSource=Array.Empty<PackageRow>();};
         profiles.SelectionChanged+=(_,_)=>ClearWadTargets();
         profiles.SelectionChanged+=async (_,_)=>{if(!busy&&CurrentProfile!=null) await Action("Read profile",RefreshMods);};
     }
@@ -264,16 +287,25 @@ public sealed class MainWindow:Window
     });
     async Task ClickHeadless(string label) {
         var button=actions.Single(b=>b.Content?.ToString()==label);
+        if(actionPages.TryGetValue(button,out var page)) {
+            taskPages.SelectedItem=page; Dispatcher.UIThread.RunJobs();
+            if(taskPages.SelectedItem!=page)throw new IOException("Task page selection failed.");
+        }
         button.RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
         while(busy) await Task.Delay(10);
         if(status.Text?.Contains("failed",StringComparison.OrdinalIgnoreCase)==true)
             throw new IOException(status.Text);
     }
 
+    internal void SelectHeadlessTask(string label) {
+        var page=taskPages.Items.OfType<TabItem>().Single(t=>(t.Header as TextBlock)?.Text==label);
+        taskPages.SelectedItem=page;Dispatcher.UIThread.RunJobs();Measure(new Size(Width,Height));Arrange(new Rect(0,0,Width,Height));
+        if(taskPages.SelectedItem!=page)throw new IOException("Task page selection failed.");
+    }
     internal async Task RunHeadlessWorkflow(string path,string package,string? archive) {
         workspace.Text=path;
         await ClickHeadless("Initialize");
-        profileName.Text="demo-profile"; await ClickHeadless("Create");
+        profileName.Text="demo-profile"; await ClickHeadless("Create profile");
         if(CurrentProfile!="demo-profile") throw new IOException("Profile selection failed.");
         await AddFolderPath("demo-profile",package);
         if(status.Text?.Contains("failed",StringComparison.OrdinalIgnoreCase)==true) throw new IOException(status.Text);
