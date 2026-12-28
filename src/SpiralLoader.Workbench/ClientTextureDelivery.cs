@@ -24,20 +24,8 @@ static partial class Workbench
         Require(expectedRevision == null || revision == expectedRevision, "Stage changed; review dependencies again.");
         var plan = BuildAssetPreview(root, revision, profile);
         Require(plan.valid, "Resolve staged conflicts first.");
-        var entries = plan.entries.Where(e => e.kind == "Wad" && e.target == target).ToArray();
-        Require(entries.Length is > 0 and <= 128 && entries.All(e =>
-            (e.entryPath.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) && e.bytes >= 128 ||
-             allowExtendedResources && e.entryPath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) && e.bytes >= 44 ||
-             allowExtendedResources && e.entryPath.EndsWith(".lang.patch.json", StringComparison.Ordinal) && e.bytes is >0 and <=1024*1024)
-            && e.bytes <= 16 * 1024 * 1024) && entries.Sum(e => e.bytes) <= 64L * 1024 * 1024,
-            allowExtendedResources ? "Client materialization admits only bounded DDS, PCM WAV and English locale text patches." :
-            "Client materialization admits only bounded DDS replacements; other resource kinds are not materialized.");
-        string stage = SafeDir(Path.Combine(root, revision)), mods = SafeDir(Path.Combine(stage, "mods"));
-        string token = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(target.ToUpperInvariant()))).ToLowerInvariant();
-        string referencePath = Path.Combine(stage, "wad-reference-" + token + ".json");
-        var pinned = ReadStageJson<WadReference>(referencePath);
-        Require(pinned.schema == 1 && pinned.profile == profile && pinned.revision == revision && pinned.target == target
-            && pinned.directory != null, "Expected a matching recorded WAD reference.");
+        string stage = SafeDir(Path.Combine(root, revision));
+        var (token, pinned, replacements) = PrepareClientTarget(plan, stage, profile, revision, target, allowExtendedResources);
         using var original = File.OpenRead(SafeFile(archive));
         var directory = ReadWadDirectory(archive, _ => { });
         Require(pinned.directory == directory && directory.ambiguousNames == 0, "Base directory differs from reviewed reference.");
@@ -47,13 +35,6 @@ static partial class Workbench
         long headroom = StageLimit - StoreBytes(SafeDir(Path.Combine(workspace, "staged")));
         Require(original.Length <= headroom,
             "Not enough bounded stage storage for a local BYOD archive copy.");
-        var replacements = entries.Select(e =>
-        {
-            Require(PathRules.IsSafeRelativePath(e.source), "Invalid staged source path.");
-            string file = SafeFile(Path.Combine(mods, e.source));
-            Require(new FileInfo(file).Length == e.bytes, "Staged resource size changed.");
-            return new ClientResourceReplacement(PathRules.Normalize(e.entryPath), File.ReadAllBytes(file), e.sha256);
-        }).ToArray();
         string temp = Path.Combine(stage, prefix + Guid.NewGuid().ToString("N") + ".tmp");
         ClientTextureReceipt receipt;
         try
@@ -77,6 +58,33 @@ static partial class Workbench
                 "Local BYOD texture-replaced client archive, unchanged bytes and CRC verified; contains user-local base data. Do not redistribute. No installation or in-game claim." });
         return 0;
     }
+    static (string Token, WadReference Reference, ClientResourceReplacement[] Replacements) PrepareClientTarget(
+        ResourcePreview plan, string stage, string profile, string revision, string target, bool allowExtendedResources)
+    {
+        var entries = plan.entries.Where(e => e.kind == "Wad" && e.target == target).ToArray();
+        Require(entries.Length is > 0 and <= 128 && entries.All(e =>
+            (e.entryPath.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) && e.bytes >= 128 ||
+             allowExtendedResources && e.entryPath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) && e.bytes >= 44 ||
+             allowExtendedResources && e.entryPath.EndsWith(".lang.patch.json", StringComparison.Ordinal) && e.bytes is >0 and <=1024*1024)
+            && e.bytes <= 16 * 1024 * 1024) && entries.Sum(e => e.bytes) <= 64L * 1024 * 1024,
+            allowExtendedResources ? "Client materialization admits only bounded DDS, PCM WAV and English locale text patches." :
+            "Client materialization admits only bounded DDS replacements; other resource kinds are not materialized.");
+        string mods = SafeDir(Path.Combine(stage, "mods"));
+        string token = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(target.ToUpperInvariant()))).ToLowerInvariant();
+        string referencePath = Path.Combine(stage, "wad-reference-" + token + ".json");
+        var pinned = ReadStageJson<WadReference>(referencePath);
+        Require(pinned.schema == 1 && pinned.profile == profile && pinned.revision == revision && pinned.target == target
+            && pinned.directory != null, "Expected a matching recorded WAD reference.");
+        var replacements = entries.Select(e =>
+        {
+            Require(PathRules.IsSafeRelativePath(e.source), "Invalid staged source path.");
+            string file = SafeFile(Path.Combine(mods, e.source));
+            Require(new FileInfo(file).Length == e.bytes, "Staged resource size changed.");
+            return new ClientResourceReplacement(PathRules.Normalize(e.entryPath), File.ReadAllBytes(file), e.sha256);
+        }).ToArray();
+        return (token, pinned, replacements);
+    }
+
     static int InspectClientSound(string archive,string baseSha,string entry)
     {
         Require(Path.IsPathFullyQualified(archive)&&Path.GetExtension(archive).Equals(".wad",StringComparison.OrdinalIgnoreCase),"Choose an absolute local BYOD WAD.");

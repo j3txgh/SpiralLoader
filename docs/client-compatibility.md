@@ -220,3 +220,27 @@ original compression mode and checksum convention. DDS and PCM WAV can be
 staged with locale patches in the same output. The output includes local base
 data and must not be redistributed. Tests use original synthetic locale text
 and the actual archive materializer; installed-client behavior is unverified.
+
+### Deliver a complete, multi-archive client resource pack
+
+A staged mod profile can contribute original resources to more than one WAD.
+Use the exact stage revision and supply one explicit local base path and SHA-256
+for **every** declared WAD target. Record each WAD reference first as above.
+For example, with staged contributions targeting two existing archives:
+
+```text
+dotnet SpiralLoader.Workbench.dll <workspace> build-client-pack <profile> <revision> GameData/Root.wad <absolute-local-Root.wad> <sha256> GameData/Zone.wad <absolute-local-Zone.wad> <sha256>
+dotnet SpiralLoader.Workbench.dll <workspace> verify-client-pack <profile> <revision> <receipt-sha256>
+```
+
+The build verifies the complete profile, rejects missing/duplicate/unknown targets,
+checks each local base identity, and writes each complete patched archive into
+a temporary directory within the existing staging cap. Only when all archives,
+the recorded receipt, and the stage pass verification does the complete directory
+become available as `client-resource-pack`. A failed target does not publish a
+partial pack. Use the returned receipt hash to check the exact file set and all
+output hashes before any later, explicitly authorized local use. The receipt maps
+opaque archive filenames back to their precise game-data target paths. This
+output contains local base data and is **not redistributable**. This command does
+not install, launch, or demonstrate native client acceptance; it does not add
+new game object IDs or executable logic.

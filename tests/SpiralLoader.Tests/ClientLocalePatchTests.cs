@@ -109,4 +109,52 @@ public sealed class ClientLocalePatchTests
         using var built=await Run("build-client-resources","demo","GameData/Root.wad",archive,Sha(wad),revision);string output=built.RootElement.GetProperty("archivePath").GetString()!;
         Assert.Equal(Encode(Original.Replace("Original training phrase",NewText)),ReadLocale(File.ReadAllBytes(output)));Assert.Equal(wad,File.ReadAllBytes(archive));Assert.Equal(author,File.ReadAllBytes(patch));
     }
+
+    [Fact]
+    public async Task MultiArchivePackPublishesAllOrNothingAndVerifiesReceipt()
+    {
+        using var temp=new TempDirectory();
+        string workspace=Path.Combine(temp.Path,"workbench"),root=Path.Combine(temp.Path,"Root.wad"),zone=Path.Combine(temp.Path,"Zone.wad");
+        string patch=Path.Combine(temp.Path,"original-patch.json");
+        byte[] first=Wad(Encode(Original),false),second=Wad(Encode(Original,true),true);
+        File.WriteAllBytes(root,first);File.WriteAllBytes(zone,second);File.WriteAllBytes(patch,Patch());
+        string tool=typeof(ClientLocalePatchTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a=>a.Key=="WorkbenchPath").Value!;
+        async Task<JsonDocument> Run(params string[] args){var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,..args]);Assert.True(r.ExitCode==0,r.Output);return JsonDocument.Parse(r.Output);}
+        async Task Reject(params string[] args){var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,..args]);Assert.NotEqual(0,r.ExitCode);}
+        using var init=await Run("init");using var profile=await Run("create","demo");
+        foreach(var (id,target) in new[]{("root-art","GameData/Root.wad"),("zone-art","GameData/Zone.wad")})
+        {
+            using var created=await Run("create-resource",id,target);
+            using var add=await Run("add-original-resource",id,patch,PatchEntry);
+            using var attach=await Run("add-authored","demo",id);using var enable=await Run("enable","demo",id);
+        }
+        using var stage=await Run("stage","demo");string revision=stage.RootElement.GetProperty("revision").GetString()!;
+        using var pin1=await Run("record-wad-reference","demo","GameData/Root.wad",root,revision);
+        using var pin2=await Run("record-wad-reference","demo","GameData/Zone.wad",zone,revision);
+        string dir=Path.Combine(workspace,"staged","demo",revision);
+        string[] single=["build-client-pack","demo",revision,"GameData/Root.wad",root,Sha(first)];
+        await Reject(single);
+        await Reject([..single,"GameData/Root.wad",root,Sha(first)]);
+        await Reject([..single,"GameData/Zone.wad",zone,new string('0',64)]);
+        Assert.Empty(Directory.GetFileSystemEntries(dir,"client-resource-pack*"));
+        string[] command=[..single,"GameData/Zone.wad",zone,Sha(second)];
+        using var built=await Run(command);
+        var result=built.RootElement;
+        string folder=result.GetProperty("packPath").GetString()!,sha=result.GetProperty("receiptSha256").GetString()!;
+        Assert.Equal(3,Directory.GetFiles(folder).Length);
+        var archives=result.GetProperty("archives").EnumerateArray().ToArray();Assert.Equal(2,archives.Length);
+        for(int i=0;i<archives.Length;i++)
+        {
+            var output=archives[i];string file=Path.Combine(folder,output.GetProperty("File").GetString()!);
+            Assert.Equal(Encode(Original.Replace("Original training phrase",NewText),i==1),ReadLocale(File.ReadAllBytes(file)));
+        }
+        using var verified=await Run("verify-client-pack","demo",revision,sha);
+        await Reject(command);await Reject("verify-client-pack","demo",revision,new string('0',64));
+        string extra=Path.Combine(folder,"unexpected.txt");File.WriteAllText(extra,"unexpected");
+        await Reject("verify-client-pack","demo",revision,sha);File.Delete(extra);
+        string corrupt=Path.Combine(folder,archives[1].GetProperty("File").GetString()!);
+        var changed=File.ReadAllBytes(corrupt);changed[^1]^=1;File.WriteAllBytes(corrupt,changed);
+        await Reject("verify-client-pack","demo",revision,sha);
+        Assert.Equal(first,File.ReadAllBytes(root));Assert.Equal(second,File.ReadAllBytes(zone));
+    }
 }
