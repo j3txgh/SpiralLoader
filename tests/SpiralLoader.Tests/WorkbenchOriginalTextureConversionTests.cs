@@ -67,8 +67,14 @@ public sealed class WorkbenchOriginalTextureConversionTests
         Assert.Equal(fixture.png,File.ReadAllBytes(source));
         await Reject("convert-original-png","my-art",source,"textures/new.dds");
         Assert.Equal(dds,File.ReadAllBytes(output));
+        string tiny=Path.Combine(temp.Path,"tiny.png");File.WriteAllBytes(tiny,WorkbenchOriginalResourceInfoTests.MakePng());
+        using var mip=await Run("convert-original-png","my-art",tiny,"textures/mips.dds","mipmaps");
+        Assert.Equal(2,mip.RootElement.GetProperty("conversion").GetProperty("mipLevels").GetInt32());
+        byte[] mipFile=File.ReadAllBytes(mip.RootElement.GetProperty("resourcePath").GetString()!);
+        Assert.Equal(140,mipFile.Length);Assert.Equal(2u,BinaryPrimitives.ReadUInt32LittleEndian(mipFile.AsSpan(28)));
+        Assert.Equal(new byte[]{35,65,120,255},mipFile[136..]);
         using var inventory=await Run("list-authored-resources","my-art");
-        Assert.Single(inventory.RootElement.GetProperty("authoredResources").EnumerateArray());
+        Assert.Equal(2,inventory.RootElement.GetProperty("authoredResources").GetArrayLength());
         using var profiles=await Run("list");Assert.Empty(profiles.RootElement.EnumerateArray());
     }
 }

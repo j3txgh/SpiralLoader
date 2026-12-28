@@ -89,6 +89,7 @@ public sealed class MainWindow:Window
     readonly TextBox archiveTarget=new(){Watermark="Relative .wad target"};
     readonly TextBox originalFile=new(){Watermark="Original data file path"};
     readonly TextBox originalEntry=new(){Watermark="Relative entry within archive"};
+    readonly CheckBox conversionMipmaps=new(){Content="Generate mip chain"};
     readonly Expander resourceEditor=new(){Header="Replace or restore",IsExpanded=false};
     readonly TextBlock selectedOriginal=new(){Text="List original files and select one to review its current bytes.",TextWrapping=TextWrapping.Wrap,FontSize=12};
     readonly ComboBox backupVersions=new(){HorizontalAlignment=HorizontalAlignment.Stretch,PlaceholderText="Select a verified backup"};
@@ -205,8 +206,10 @@ public sealed class MainWindow:Window
             var result=await Client.Run("add-original-resource",resourceId.Text??"",originalFile.Text??"",originalEntry.Text??"");PresentResult(result);
         })));
 
+        filesPanel.Children.Add(conversionMipmaps);
         filesPanel.Children.Add(Button("Convert PNG to new DDS",()=>Action("Convert original PNG",async()=>{
-            var result=await Client.Run("convert-original-png",resourceId.Text??"",originalFile.Text??"",originalEntry.Text??"");PresentResult(result);
+            string[] args=["convert-original-png",resourceId.Text??"",originalFile.Text??"",originalEntry.Text??""];if(conversionMipmaps.IsChecked==true)args=[..args,"mipmaps"];
+            var result=await Client.Run(args);PresentResult(result);
         })));
         var resourceEditFields=new StackPanel{Spacing=7};
         resourceEditFields.Children.Add(Button("Select listed original",SelectOriginalForEdit));
@@ -309,12 +312,12 @@ public sealed class MainWindow:Window
         button.Click+=async (_,_)=>await execute();actions.Add(button);return button;
     }
     async Task Action(string label,Func<Task> execute) {
-        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;authoredPacks.IsEnabled=false;metadataName.IsEnabled=false;metadataVersion.IsEnabled=false;metadataDescription.IsEnabled=false;portableZip.IsEnabled=false;backupVersions.IsEnabled=false;stagedEntries.IsEnabled=false;stagedEntryFilter.IsEnabled=false;
+        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;conversionMipmaps.IsEnabled=false;authoredPacks.IsEnabled=false;metadataName.IsEnabled=false;metadataVersion.IsEnabled=false;metadataDescription.IsEnabled=false;portableZip.IsEnabled=false;backupVersions.IsEnabled=false;stagedEntries.IsEnabled=false;stagedEntryFilter.IsEnabled=false;
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(WorkbenchCommandException e) when(e.Result is JsonElement result) {status.Text=label+" failed. "+e.Message;PresentResult(result);}
         catch(Exception e){ClearTexturePreview();latestResult=null;status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
-        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;portableZip.IsEnabled=true;backupVersions.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;}
+        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;conversionMipmaps.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;portableZip.IsEnabled=true;backupVersions.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;}
     }
     void PresentResult(JsonElement result) {
         ClearTexturePreview();latestResult=result.Clone();details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
@@ -693,8 +696,8 @@ public sealed class MainWindow:Window
         }
         if(previewResource!=null){
             originalFile.Text=previewResource;originalEntry.Text="preview.png";await ClickHeadless("Add original resource");
-            originalEntry.Text="converted.dds";await ClickHeadless("Convert PNG to new DDS");
-            using(var converted=JsonDocument.Parse(details.Text??""))if(converted.RootElement.GetProperty("conversion").GetProperty("width").GetInt32()!=2||!resultHeadline.Text!.Contains("Converted original PNG"))throw new IOException("Original PNG conversion failed.");
+            originalEntry.Text="converted.dds";conversionMipmaps.IsChecked=true;await ClickHeadless("Convert PNG to new DDS");
+            using(var converted=JsonDocument.Parse(details.Text??""))if(converted.RootElement.GetProperty("conversion").GetProperty("width").GetInt32()!=2||converted.RootElement.GetProperty("conversion").GetProperty("mipLevels").GetInt32()!=2||!resultHeadline.Text!.Contains("Converted original PNG"))throw new IOException("Original PNG conversion failed.");
             if(previewDds!=null){originalFile.Text=previewDds;originalEntry.Text="preview.dds";await ClickHeadless("Add original resource");}
             if(previewBc!=null){originalFile.Text=previewBc;originalEntry.Text="bc-preview.dds";await ClickHeadless("Add original resource");}
             profileName.Text="preview-profile";await ClickHeadless("Create profile");await ClickHeadless("Add pack to profile");

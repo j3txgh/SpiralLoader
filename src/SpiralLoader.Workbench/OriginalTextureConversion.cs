@@ -7,7 +7,7 @@ namespace SpiralLoader.Workbench;
 
 static partial class Workbench
 {
-    static (byte[] dds,int width,int height) OriginalPngAsDds(byte[] file)
+    static (byte[] dds,int width,int height,int mipLevels) OriginalPngAsDds(byte[] file,bool mipmaps)
     {
         Require(file.Length is >=33 and <=8*1024*1024&&file.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}),"Select a bounded PNG file.");
         int position=8,chunks=0,width=0,height=0,bpp=0;bool idat=false,afterIdat=false,ended=false;
@@ -68,10 +68,33 @@ static partial class Workbench
             }
             (previous,row)=(row,previous);
         }
-        return(dds,width,height);
+        int levels=1;
+        if(mipmaps&&(width>1||height>1)){
+            using var chain=new MemoryStream();
+            chain.Write(dds);
+            byte[] pixels=dds[128..];int w=width,h=height;
+            while(w>1||h>1){
+                int nw=Math.Max(1,w/2),nh=Math.Max(1,h/2);
+                byte[] down=new byte[checked(nw*nh*4)];
+                for(int y=0;y<nh;y++)for(int x=0;x<nw;x++){
+                    int sx0=x*w/nw,sx1=(x+1)*w/nw,sy0=y*h/nh,sy1=(y+1)*h/nh;
+                    int alpha=0,blue=0,green=0,red=0,count=0;
+                    for(int sy=sy0;sy<sy1;sy++)for(int sx=sx0;sx<sx1;sx++){
+                        int i=(sy*w+sx)*4,a=pixels[i+3];alpha+=a;blue+=pixels[i]*a;green+=pixels[i+1]*a;red+=pixels[i+2]*a;count++;
+                    }
+                    int dest=(y*nw+x)*4;
+                    if(alpha>0){down[dest]=(byte)((blue+alpha/2)/alpha);down[dest+1]=(byte)((green+alpha/2)/alpha);down[dest+2]=(byte)((red+alpha/2)/alpha);}
+                    down[dest+3]=(byte)((alpha+count/2)/count);
+                }
+                chain.Write(down);pixels=down;w=nw;h=nh;levels++;
+            }
+            dds=chain.ToArray();
+            Set(8,0x2100f);Set(28,(uint)levels);Set(108,0x401008);
+        }
+        return(dds,width,height,levels);
     }
 
-    static int ConvertOriginalPng(string workspace,string id,string source,string entry)
+    static int ConvertOriginalPng(string workspace,string id,string source,string entry,bool mipmaps)
     {
         Require(Path.IsPathFullyQualified(source)&&Path.GetExtension(source).Equals(".png",StringComparison.OrdinalIgnoreCase)&&Path.GetExtension(entry).Equals(".dds",StringComparison.OrdinalIgnoreCase),"Choose a local original PNG and a new DDS entry.");
         AuthoredPackPath(workspace,id);PortableResourceParts(entry);
@@ -80,11 +103,11 @@ static partial class Workbench
             Require(stream.Length is >0 and <=8*1024*1024,"PNG exceeds the 8 MiB input limit.");
             file=new byte[(int)stream.Length];stream.ReadExactly(file);Require(stream.ReadByte()==-1,"PNG source changed.");
         }
-        var converted=OriginalPngAsDds(file);
+        var converted=OriginalPngAsDds(file,mipmaps);
         string temp=Path.Combine(SafeDir(Path.Combine(workspace,"authored")),"original-convert-"+Guid.NewGuid().ToString("N")+".dds");
         try{
             using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){output.Write(converted.dds);output.Flush(true);}
-            return AddOriginalResource(workspace,id,temp,entry,new{format="Uncompressed BGRA8 DDS",converted.width,converted.height,sourceSha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)).ToLowerInvariant()});
+            return AddOriginalResource(workspace,id,temp,entry,new{format="Uncompressed BGRA8 DDS",converted.width,converted.height,converted.mipLevels,sourceSha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)).ToLowerInvariant()});
         }finally{
             if(File.Exists(temp))File.Delete(SafeFile(temp));
         }
