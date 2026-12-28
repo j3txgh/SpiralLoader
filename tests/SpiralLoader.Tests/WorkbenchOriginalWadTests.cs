@@ -31,6 +31,7 @@ public sealed class WorkbenchOriginalWadTests
         using var profile=await Run("create","demo");using var add=await Run("add","demo",folder);
         using var enable=await Run("enable","demo","original-pack");using var stage=await Run("stage","demo");
         await Reject("build-wad","demo","Missing.wad");
+        await Reject("build-wad","demo","GameData/Original.wad",new string('0',32));
         using var output=await Run("build-wad","demo","GameData/Original.wad");
         string path=output.RootElement.GetProperty("archivePath").GetString()!;
         byte[] bytes=File.ReadAllBytes(path);

@@ -79,6 +79,8 @@ public sealed class MainWindow:Window
     readonly TextBox archiveTarget=new(){Watermark="Relative .wad target"};
     readonly TextBox wadFile=new(){Watermark="Local WAD file"};
     readonly TextBox wadSearch=new(){Watermark="Search entry names"};
+    readonly ComboBox stagedWadTargets=new(){HorizontalAlignment=HorizontalAlignment.Stretch,PlaceholderText="Select staged archive"};
+    string? wadTargetWorkspace,wadTargetProfile,wadTargetRevision;
     int? wadNext; string? previousWad,previousSearch;
     readonly ComboBox profiles=new(){MinWidth=130,HorizontalAlignment=HorizontalAlignment.Stretch};
     readonly ListBox mods=new(){MinHeight=48,Background=new SolidColorBrush(Color.Parse("#1C192A"))};
@@ -97,7 +99,7 @@ public sealed class MainWindow:Window
     {
         Title="SpiralLoader | Mod Workbench"; Width=1050;Height=730;MinWidth=740;MinHeight=520;
         Background=new SolidColorBrush(Color.Parse("#181525"));
-        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts");
+        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts"); AutomationProperties.SetName(stagedWadTargets,"Reviewed staged archive target");
         var root=new Grid{Margin=new Thickness(22),RowDefinitions=new RowDefinitions("Auto,Auto,*,Auto")};
         var header=new StackPanel{Spacing=4};
         header.Children.Add(new TextBlock{Text="SPIRALLOADER",FontSize=13,FontWeight=FontWeight.SemiBold,Foreground=new SolidColorBrush(Color.Parse("#C5A76A"))});
@@ -133,6 +135,13 @@ public sealed class MainWindow:Window
         sidebar.Children.Add(resourceId); sidebar.Children.Add(archiveTarget);
         sidebar.Children.Add(Button("Create pack folder",()=>Action("Create resource pack",async()=>{ var result=await Client.Run("create-resource",resourceId.Text??"",archiveTarget.Text??""); PresentResult(result); })));
         sidebar.Children.Add(new Separator());
+        sidebar.Children.Add(Heading("Original resource archive"));
+        sidebar.Children.Add(new TextBlock{Text="Only your staged mod files, never a replacement for a game archive.",TextWrapping=TextWrapping.Wrap,FontSize=12});
+        sidebar.Children.Add(Button("Load staged archive targets",LoadWadTargets));
+        sidebar.Children.Add(stagedWadTargets);
+        sidebar.Children.Add(Button("Build original test WAD",()=>OriginalWadAction(false)));
+        sidebar.Children.Add(Button("Verify original test WAD",()=>OriginalWadAction(true)));
+        sidebar.Children.Add(new Separator());
         sidebar.Children.Add(Heading("Inspect a local archive"));
         sidebar.Children.Add(wadFile); sidebar.Children.Add(Button("Browse WAD",BrowseWad));
         sidebar.Children.Add(wadSearch); sidebar.Children.Add(Button("Search archive",()=>InspectWadPage(false)));
@@ -166,6 +175,8 @@ public sealed class MainWindow:Window
         footer.Children.Add(new TextBlock{Text="Local only · No game, server, or mod process is launched by this workbench.",Foreground=new SolidColorBrush(Color.Parse("#B8B2CA")),FontSize=12,TextWrapping=TextWrapping.Wrap});
         root.Children.Add(footer);Grid.SetRow(footer,3);
         Content=root;
+        workspace.TextChanged+=(_,_)=>ClearWadTargets();
+        profiles.SelectionChanged+=(_,_)=>ClearWadTargets();
         profiles.SelectionChanged+=async (_,_)=>{if(!busy&&CurrentProfile!=null) await Action("Read profile",RefreshMods);};
     }
     static TextBlock Heading(string text)=>new(){Text=text,FontSize=17,FontWeight=FontWeight.SemiBold};
@@ -176,12 +187,12 @@ public sealed class MainWindow:Window
         button.Click+=async (_,_)=>await execute();actions.Add(button);return button;
     }
     async Task Action(string label,Func<Task> execute) {
-        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;
+        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(WorkbenchCommandException e) when(e.Result is JsonElement result) {status.Text=label+" failed. "+e.Message;PresentResult(result);}
         catch(Exception e){status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
-        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;}
+        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;}
     }
     void PresentResult(JsonElement result) {
         details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
@@ -202,6 +213,34 @@ public sealed class MainWindow:Window
         var page=result.GetProperty("nextOffset"); wadNext=page.ValueKind==JsonValueKind.Number?page.GetInt32():null;
         PresentResult(result);
     });
+    void ClearWadTargets() {
+        stagedWadTargets.ItemsSource=Array.Empty<string>();stagedWadTargets.SelectedItem=null;
+        wadTargetWorkspace=wadTargetProfile=wadTargetRevision=null;
+    }
+    async Task LoadWadTargets()=>await Action("Load staged archive targets",async()=>{
+        ClearWadTargets();
+        if(CurrentProfile is not string profile)throw new InvalidOperationException("Select a profile.");
+        var result=await Client.Run("stage-assets",profile); PresentResult(result);
+        var targets=result.GetProperty("entries").EnumerateArray()
+            .Where(x=>x.GetProperty("kind").GetString()=="Wad")
+            .Select(x=>x.GetProperty("target").GetString()!)
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+        if(targets.Length==0)throw new InvalidOperationException("No staged WAD resources. Create and stage an original resource pack.");
+        stagedWadTargets.ItemsSource=targets;
+        if(targets.Length==1)stagedWadTargets.SelectedItem=targets[0];
+        wadTargetWorkspace=workspace.Text;wadTargetProfile=profile;wadTargetRevision=result.GetProperty("revision").GetString();
+    });
+    async Task OriginalWadAction(bool verify)=>await Action(verify?"Verify original test WAD":"Build original test WAD",async()=>{
+        if(CurrentProfile is not string profile||stagedWadTargets.SelectedItem is not string target||
+            wadTargetWorkspace!=workspace.Text||wadTargetProfile!=profile)
+            throw new InvalidOperationException("Load staged archive targets and select one first.");
+        var stage=await Client.Run("stage-status",profile);
+        if(stage.GetProperty("revision").GetString()!=wadTargetRevision){
+            ClearWadTargets();throw new InvalidOperationException("Stage changed; load staged archive targets again.");
+        }
+        var result=await Client.Run(verify?"verify-wad":"build-wad",profile,target,wadTargetRevision!);
+        PresentResult(result);
+    });
     async Task RefreshProfiles()=>await RefreshProfiles(CurrentProfile);
     async Task RefreshProfiles(string? preferred) {
         var result=await Client.Run("list");
@@ -217,7 +256,7 @@ public sealed class MainWindow:Window
     }
     async Task ProfileAction(string command)=>await Action(command,async()=>{
         if(CurrentProfile is not string profile)throw new InvalidOperationException("Select a profile.");
-        var result=await Client.Run(command,profile);PresentResult(result);await RefreshMods();
+        var result=await Client.Run(command,profile);if(command is "stage" or "stage-rollback")ClearWadTargets();PresentResult(result);await RefreshMods();
     });
     async Task ModAction(string command)=>await Action(command,async()=>{
         if(CurrentProfile is not string profile||CurrentMod is not PackageRow mod)throw new InvalidOperationException("Select a package.");
@@ -275,6 +314,19 @@ public sealed class MainWindow:Window
             if(bundle.RootElement.GetProperty("resources").GetInt32()!=2||!File.Exists(bundle.RootElement.GetProperty("bundlePath").GetString())) throw new IOException("Client resource export failed.");
         await ClickHeadless("Verify resource export");
         using(var verified=JsonDocument.Parse(details.Text??"")) if(!verified.RootElement.GetProperty("valid").GetBoolean()) throw new IOException("Resource export was not verified.");
+        await ClickHeadless("Load staged archive targets");
+        if(stagedWadTargets.SelectedItem as string!="GameData/Root.wad")throw new IOException("Staged archive target selection failed.");
+        await ClickHeadless("Build original test WAD");
+        string archiveHash;
+        using(var built=JsonDocument.Parse(details.Text??"")){
+            if(!File.Exists(built.RootElement.GetProperty("archivePath").GetString())||built.RootElement.GetProperty("resources").GetInt32()!=2)
+                throw new IOException("Original WAD export failed.");
+            archiveHash=built.RootElement.GetProperty("sha256").GetString()!;
+        }
+        await ClickHeadless("Verify original test WAD");
+        using(var verifiedWad=JsonDocument.Parse(details.Text??""))
+            if(verifiedWad.RootElement.GetProperty("sha256").GetString()!=archiveHash||!resultHeadline.Text!.Contains("original mod resources"))
+                throw new IOException("Original WAD verification result mismatch.");
         if(archive!=null) {
             wadFile.Text=archive;wadSearch.Text=".dds";await ClickHeadless("Search archive");
             using(var firstPage=JsonDocument.Parse(details.Text??"")) if(firstPage.RootElement.GetProperty("entries").GetArrayLength()!=200||(resultRows.ItemsSource as string[])?.Length!=200) throw new IOException("Archive first page mismatch.");

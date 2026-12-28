@@ -21,6 +21,7 @@ internal sealed record ResultPresentation(string Headline,string[] Rows)
             int matched=Number(result,"matched"),offset=Number(result,"offset");
             return new($"{Text(result,"archive")} — {matched:N0} matches; {entries.Length:N0} shown from offset {offset:N0}.",entries.Select(e=>$"{Text(e,"entry")}  |  {Text(e,"storedBytes")} bytes").ToArray());
         }
+        if(Has(result,"archivePath"))return new($"{Number(result,"resources")} original mod resources verified in test WAD.",["Target: "+Text(result,"target"),Text(result,"archivePath"),"SHA-256: "+Text(result,"sha256"),"Original files only. Not an installed game archive."]);
         if(Has(result,"bundlePath")) return new($"{Number(result,"resources")} resources verified in offline bundle.",[Text(result,"bundlePath"),"SHA-256: "+Text(result,"sha256"),"Not installed into the game."]);
         if(Has(result,"entries")) {
             var conflicts=Array(result,"conflicts");

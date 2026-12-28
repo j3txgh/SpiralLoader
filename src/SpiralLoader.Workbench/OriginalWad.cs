@@ -30,13 +30,14 @@ static partial class Workbench
         return(Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant(),~crc);
     }
 
-    static int OriginalWad(string workspace,string profile,string target,bool verifyOnly)
+    static int OriginalWad(string workspace,string profile,string target,bool verifyOnly,string? expectedRevision)
     {
         Require(PathRules.IsSafeRelativePath(target)&&target.EndsWith(".wad",StringComparison.OrdinalIgnoreCase),"Select a declared relative WAD target.");
         target=PathRules.Normalize(target);
         string root=SafeDir(Path.Combine(workspace,"staged",profile));
         var pointer=ReadPointer(root);Require(pointer!=null,"Stage a profile first.");
         string revision=pointer!.Current;
+        Require(expectedRevision==null||expectedRevision==revision,"Stage changed; review archive targets again.");
         var plan=BuildAssetPreview(root,revision,profile);
         Require(plan.valid,"Resolve resource conflicts before writing an archive.");
         var entries=plan.entries.Where(e=>e.kind=="Wad"&&e.target.Equals(target,StringComparison.OrdinalIgnoreCase))
