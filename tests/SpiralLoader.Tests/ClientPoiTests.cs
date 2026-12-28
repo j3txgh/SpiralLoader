@@ -62,7 +62,9 @@ public sealed class ClientPoiTests
         Assert.Equal(2,meta.Zones);Assert.Equal(2,meta.Goals);
         Assert.Equal(new[]{new ClientPoiMarker("42",0),new ClientPoiMarker("99",1)},meta.Markers);
         Assert.Equal(Sha(raw),meta.PoiSha256);
+        var projected=ClientTextureArchive.PreflightResources(source,Sha(wad),[new(PatchEntry,patch,Sha(patch),Sha(raw))],true);
         var receipt=ClientTextureArchive.BuildResources(source,output,Sha(wad),[new(PatchEntry,patch,Sha(patch),Sha(raw))],true);
+        Assert.Equal(receipt.Bytes,projected.Bytes);Assert.Equal(receipt.OutputSha256,projected.OutputSha256);Assert.Equal(receipt.Changes.ToArray(),projected.Changes.ToArray());
         Assert.Equal(expected,ReadPoi(output.ToArray()));Assert.Equal(before,wad);
         Assert.Equal(raw.AsSpan(second).ToArray(),expected.AsSpan(second).ToArray());
         Assert.Equal(Sha(expected),Assert.Single(receipt.Changes).PatchedSha256);

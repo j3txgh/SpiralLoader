@@ -47,7 +47,10 @@ public sealed class ClientLocalePatchTests
         using var source=new MemoryStream(wad,false);using var output=new MemoryStream();
         var meta=ClientTextureArchive.InspectLocale(source,Sha(wad),Entry,"",0);
         Assert.Equal(big,meta.BigEndian);Assert.Equal(new[]{"00001","00002","00003"},meta.Ids);Assert.Equal(3,meta.EntryCount);
+        var projected=ClientTextureArchive.PreflightResources(source,Sha(wad),[new(PatchEntry,Patch(),Sha(Patch()))],true);
+        Assert.Equal(before,wad);Assert.Equal(0,output.Length);
         var receipt=ClientTextureArchive.BuildResources(source,output,Sha(wad),[new(PatchEntry,Patch(),Sha(Patch()))],true);
+        Assert.Equal(receipt.Bytes,projected.Bytes);Assert.Equal(receipt.OutputSha256,projected.OutputSha256);Assert.Equal(receipt.Changes.ToArray(),projected.Changes.ToArray());
         byte[] result=output.ToArray();Assert.Equal(expected,ReadLocale(result));Assert.Equal(before,wad);
         Assert.Equal(wad.Length,(int)BinaryPrimitives.ReadUInt32LittleEndian(result.AsSpan(14)));
         Assert.Equal(expected.Length,(int)BinaryPrimitives.ReadUInt32LittleEndian(result.AsSpan(18)));
@@ -138,10 +141,21 @@ public sealed class ClientLocalePatchTests
         await Reject([..single,"GameData/Zone.wad",zone,new string('0',64)]);
         Assert.Empty(Directory.GetFileSystemEntries(dir,"client-resource-pack*"));
         string[] command=[..single,"GameData/Zone.wad",zone,Sha(second)];
-        using var built=await Run(command);
+        string[] check=["check-client-pack",..command[1..]];
+        using var projection=await Run(check);
+        Assert.True(projection.RootElement.GetProperty("projected").GetBoolean());
+        Assert.Empty(Directory.GetFileSystemEntries(dir,"client-resource-pack*"));
+        await Reject(["check-client-pack",..single[1..],"GameData/Zone.wad",zone,new string('0',64)]);
+        Assert.Empty(Directory.GetFileSystemEntries(dir,"client-resource-pack*"));
+        await Reject([..command,"--expected-receipt",new string('0',64)]);
+        Assert.Empty(Directory.GetFileSystemEntries(dir,"client-resource-pack*"));
+        using var built=await Run([..command,"--expected-receipt",projection.RootElement.GetProperty("receiptSha256").GetString()!]);
         var result=built.RootElement;
         string folder=result.GetProperty("packPath").GetString()!,sha=result.GetProperty("receiptSha256").GetString()!;
         Assert.Equal(3,Directory.GetFiles(folder).Length);
+        Assert.Equal(sha,projection.RootElement.GetProperty("receiptSha256").GetString());
+        Assert.Equal(Directory.GetFiles(folder).Sum(path=>new FileInfo(path).Length),projection.RootElement.GetProperty("projectedBytes").GetInt64());
+        Assert.Equal(result.GetProperty("archives").GetRawText(),projection.RootElement.GetProperty("archives").GetRawText());
         var archives=result.GetProperty("archives").EnumerateArray().ToArray();Assert.Equal(2,archives.Length);
         for(int i=0;i<archives.Length;i++)
         {
@@ -306,5 +320,14 @@ public sealed class ClientLocalePatchTests
         string pinPath=Path.Combine(author,"authored","locale-art","client-target-pins.json");
         File.WriteAllText(pinPath,"{\"schema\":1,\"schema\":1,\"entries\":[]}");
         await Reject(author,"package-authored","locale-art");
+    }
+
+    [Fact]
+    public void PreflightRejectsInsufficientOutputBudgetWithoutChangingBase()
+    {
+        byte[] wad=Wad(Encode(Original),true),before=wad.ToArray(),patch=Patch();
+        using var source=new MemoryStream(wad,false);
+        Assert.Throws<InvalidDataException>(()=>ClientTextureArchive.PreflightResources(source,Sha(wad),[new(PatchEntry,patch,Sha(patch))],true,wad.Length));
+        Assert.Equal(before,wad);
     }
 }

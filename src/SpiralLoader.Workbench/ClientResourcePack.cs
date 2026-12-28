@@ -30,8 +30,15 @@ static partial class Workbench
             "Invalid or ambiguous archive target set.");
         return targets;
     }
-    static int BuildClientPack(string workspace, string profile, string expectedRevision, string[] args)
+    static int BuildClientPack(string workspace, string profile, string expectedRevision, string[] args,bool preflightOnly=false)
     {
+        string? expectedReceipt=null;
+        if(!preflightOnly&&args.Length>=5&&args[^2]=="--expected-receipt")
+        {
+            expectedReceipt=args[^1];
+            Require(Regex.IsMatch(expectedReceipt,"^[0-9a-f]{64}$"),"Invalid projected receipt SHA.");
+            args=args[..^2];
+        }
         Require(args.Length is >=3 and <=48 && args.Length%3==0, "Supply target, absolute local archive and base SHA-256 for every WAD.");
         string root = SafeDir(Path.Combine(workspace,"staged",profile));
         var pointer=ReadPointer(root);
@@ -53,6 +60,33 @@ static partial class Workbench
         string staging=SafeDir(Path.Combine(workspace,"staged"));
         long remaining=StageLimit-StoreBytes(staging);
         Require(inputs.Values.Sum(v=>new FileInfo(v.Archive).Length)<=remaining,"Not enough stage storage for all base archives.");
+        if(preflightOnly)
+        {
+            var projected=new List<ClientPackArchive>();
+            long cap=remaining;
+            foreach(string target in targets)
+            {
+                var (_,pinned,replacements)=PrepareClientTarget(plan,stage,profile,expectedRevision,target,true);
+                var input=inputs[target];
+                using var source=File.OpenRead(input.Archive);
+                var directory=ReadWadDirectory(input.Archive,_=>{});
+                Require(directory==pinned.directory&&directory.ambiguousNames==0,"Base archive directory differs from reviewed reference: "+target);
+                var receipt=ClientTextureArchive.PreflightResources(source,input.Sha,replacements,true,remaining);
+                remaining-=receipt.Bytes;
+                projected.Add(new(target,PackArchiveName(target),receipt));
+            }
+            var manifest=new ClientPackReceipt(1,profile,expectedRevision,projected.ToArray());
+            var bytes=JsonSerializer.SerializeToUtf8Bytes(manifest,Json);
+            Require(bytes.Length<=1024*1024&&bytes.Length<=remaining,"Projected receipt exceeds stage storage.");
+            VerifyStage(root,expectedRevision);
+            Require(ReadPointer(root)?.Current==expectedRevision,"Stage changed during preflight.");
+            foreach(var pair in inputs)Require(HashFile(pair.Value.Archive)==pair.Value.Sha,"Base changed during preflight: "+pair.Key);
+            Require(StoreBytes(staging)==StageLimit-cap,"Stage storage changed during preflight.");
+            Print(new{valid=true,profile,revision=expectedRevision,projected=true,projectedBytes=cap-remaining+bytes.Length,
+                stageAvailableBytes=cap,receiptSha256=Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),archives=projected,
+                scope="Read-only projected pack hashes and exact receipt/storage size; no archive or receipt written, no installation or native acceptance."});
+            return 0;
+        }
         string temp=Path.Combine(stage,ClientPackFolder+"-"+Guid.NewGuid().ToString("N")+".tmp");
         Require(!Directory.Exists(temp)&&!File.Exists(temp),"Unexpected temporary pack path.");
         Directory.CreateDirectory(temp);
@@ -80,6 +114,7 @@ static partial class Workbench
             using(var file=new FileStream(receiptPath,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {file.Write(bytes);file.Flush(true);}
             string receiptSha=HashFile(receiptPath);
+            Require(expectedReceipt==null||receiptSha==expectedReceipt,"Built pack differs from the reviewed projected receipt.");
             CheckClientPack(plan,temp,receiptSha);
             VerifyStage(root,expectedRevision);
             Require(ReadPointer(root)?.Current==expectedRevision,"Stage changed before publication.");

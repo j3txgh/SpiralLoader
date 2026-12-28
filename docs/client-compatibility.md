@@ -401,3 +401,19 @@ flags, dimensions, translation, identity transforms, triangle indices and
 normal; its writer reproduced the complete payload byte-for-byte
 (SHA-256 `8c165153c732ac8f17b908bc8a73199699a4480932102152d049708bf952d5e6`).
 This is original file-format compatibility, not a live collision or map test.
+
+### Check complete client packs without allocating archive copies
+
+Use `check-client-pack` with exactly the same revision and target/base/SHA
+triples as `build-client-pack`, before materializing the pack. It runs the
+same resource validation, conflict/pin checks, replacement encoding and
+storage limits, then streams the projected complete output SHA-256 rather
+than writing an archive. It reports the exact projected pack bytes (including
+the receipt), per-archive hashes and projected receipt hash. No output path,
+archive or receipt is created. A later build on the same reviewed inputs and
+runtime must match these projections; verify the actual receipt after the
+build. Add `--expected-receipt <projected-sha256>` after the build
+command's triples to require the reviewed preflight receipt exactly; a
+mismatch fails before publishing any completed pack. This allows early validation without spending disk space on an
+incompatible pack. It does not substitute for output verification or a live
+client test.

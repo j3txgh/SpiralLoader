@@ -93,7 +93,10 @@ public sealed class ClientPcmSoundTests
             Record(soundName,audio,start);Record(textureName,dds,start+audio.Length);w.Write(audio);w.Write(dds);
         }
         byte[] wad=file.ToArray(),before=wad.ToArray();using var source=new MemoryStream(wad,false);using var output=new MemoryStream();
-        var receipt=ClientTextureArchive.BuildResources(source,output,Sha(wad),[new(Entry,newAudio,Sha(newAudio)),new("Gui/Original.dds",newDds,Sha(newDds))],true);
+        var replacements=new ClientResourceReplacement[]{new(Entry,newAudio,Sha(newAudio)),new("Gui/Original.dds",newDds,Sha(newDds))};
+        var projected=ClientTextureArchive.PreflightResources(source,Sha(wad),replacements,true);
+        var receipt=ClientTextureArchive.BuildResources(source,output,Sha(wad),replacements,true);
+        Assert.Equal(receipt.Bytes,projected.Bytes);Assert.Equal(receipt.OutputSha256,projected.OutputSha256);Assert.Equal(receipt.Changes.ToArray(),projected.Changes.ToArray());
         byte[] expectedAudio=audio.ToArray();var a=ClientPcmWave.Parse(audio);var b=ClientPcmWave.Parse(newAudio);newAudio.AsSpan(b.DataOffset,b.DataBytes).CopyTo(expectedAudio.AsSpan(a.DataOffset));
         byte[] expected=wad.ToArray();expectedAudio.CopyTo(expected,start);newDds.CopyTo(expected,start+audio.Length);
         BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(27),Crc(expectedAudio,false));

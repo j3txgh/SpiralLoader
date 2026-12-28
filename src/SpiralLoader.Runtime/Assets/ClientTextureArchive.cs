@@ -254,6 +254,35 @@ internal static class ClientTextureArchive
     {
         Need(!ReferenceEquals(source, output) && source.CanRead && source.CanSeek && output.CanRead
             && output.CanWrite && output.CanSeek && output.Length == 0, "Expected distinct source and new output streams.");
+        var prepared=PrepareResources(source,expectedBaseSha,replacements,allowExtendedResources,maxOutputBytes);
+        long outputLength=prepared.OutputLength;
+        var patches=prepared.Patches;
+        var changes=prepared.Changes;
+        source.Position = output.Position = 0; source.CopyTo(output);
+        foreach (var patch in patches) { output.Position = patch.Offset; output.Write(patch.Bytes); }
+        output.Flush();
+        Need(output.Length == outputLength, "Patched archive length mismatch.");
+        long cursor = 0;
+        foreach (var patch in patches.OrderBy(p => p.Offset))
+        {
+            Need(patch.Offset >= cursor && patch.Bytes.LongLength <= outputLength - patch.Offset, "Patches overlap or exceed bounds.");
+            if (cursor < source.Length) CompareUnchanged(source, output, cursor, Math.Min(patch.Offset, source.Length) - cursor);
+            else Need(patch.Offset == cursor, "Appended patches contain a gap.");
+            Need(ReadAt(output, patch.Offset, patch.Bytes.Length).AsSpan().SequenceEqual(patch.Bytes), "Patch verification failed.");
+            cursor = patch.Offset + patch.Bytes.LongLength;
+        }
+        if (cursor < source.Length) CompareUnchanged(source, output, cursor, source.Length - cursor);
+        else Need(cursor == outputLength, "Unexpected appended data.");
+        Need(Sha(source) == expectedBaseSha, "Base archive changed during materialization.");
+        return new(expectedBaseSha,Sha(output),output.Length,changes);
+    }
+
+    sealed record PreparedResources(long OutputLength,IReadOnlyList<Patch> Patches,IReadOnlyList<ClientTextureChange> Changes);
+
+    static PreparedResources PrepareResources(Stream source,string expectedBaseSha,IReadOnlyList<ClientResourceReplacement> replacements,
+        bool allowExtendedResources,long maxOutputBytes)
+    {
+        Need(source.CanRead&&source.CanSeek,"Expected readable seekable original source.");
         Need(source.Length is > 0 and <= ArchiveLimit && ValidSha(expectedBaseSha) && Sha(source) == expectedBaseSha,
             "Base archive identity or size mismatch.");
         Need(replacements.Count is > 0 and <= 128 && replacements.Sum(r => (long)r.Data.Length) <= TotalTextureLimit,
@@ -358,22 +387,46 @@ internal static class ClientTextureArchive
             }
         }
         Need(outputLength <= maxOutputBytes, "Materialized archive exceeds storage limit.");
-        source.Position = output.Position = 0; source.CopyTo(output);
-        foreach (var patch in patches) { output.Position = patch.Offset; output.Write(patch.Bytes); }
-        output.Flush();
-        Need(output.Length == outputLength, "Patched archive length mismatch.");
-        long cursor = 0;
-        foreach (var patch in patches.OrderBy(p => p.Offset))
+        var ordered=patches.OrderBy(p=>p.Offset).ToArray();
+        long cursor=0;
+        foreach(var patch in ordered)
         {
-            Need(patch.Offset >= cursor && patch.Bytes.LongLength <= outputLength - patch.Offset, "Patches overlap or exceed bounds.");
-            if (cursor < source.Length) CompareUnchanged(source, output, cursor, Math.Min(patch.Offset, source.Length) - cursor);
-            else Need(patch.Offset == cursor, "Appended patches contain a gap.");
-            Need(ReadAt(output, patch.Offset, patch.Bytes.Length).AsSpan().SequenceEqual(patch.Bytes), "Patch verification failed.");
-            cursor = patch.Offset + patch.Bytes.LongLength;
+            Need(patch.Offset>=cursor&&patch.Offset<=outputLength&&patch.Bytes.LongLength<=outputLength-patch.Offset,"Patches overlap or exceed bounds.");
+            Need(cursor<source.Length?patch.Offset<=source.Length:patch.Offset==cursor,"Appended patches contain a gap.");
+            cursor=patch.Offset+patch.Bytes.LongLength;
         }
-        if (cursor < source.Length) CompareUnchanged(source, output, cursor, source.Length - cursor);
-        else Need(cursor == outputLength, "Unexpected appended data.");
-        Need(Sha(source) == expectedBaseSha, "Base archive changed during materialization.");
-        return new(expectedBaseSha, Sha(output), output.Length, changes.AsReadOnly());
+        Need(cursor<source.Length?outputLength==source.Length:cursor==outputLength,"Unexpected appended data.");
+        return new(outputLength,ordered,changes.AsReadOnly());
+    }
+
+    // Preflight walks the exact same admitted patch plan and hashes the
+    // projected complete output without ever writing an archive copy.
+    internal static ClientTextureReceipt PreflightResources(Stream source,string expectedBaseSha,IReadOnlyList<ClientResourceReplacement> replacements,
+        bool allowExtendedResources,long maxOutputBytes=ArchiveLimit)
+    {
+        var prepared=PrepareResources(source,expectedBaseSha,replacements,allowExtendedResources,maxOutputBytes);
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer=new byte[65536];long cursor=0;
+        void HashRange(long start,long end)
+        {
+            Need(start<=end&&end<=source.Length,"Invalid projected original byte range.");
+            source.Position=start;
+            long left=end-start;
+            while(left>0)
+            {
+                int size=source.Read(buffer,0,(int)Math.Min(buffer.Length,left));
+                Need(size>0,"Base archive changed during preflight.");
+                hash.AppendData(buffer.AsSpan(0,size));left-=size;
+            }
+        }
+        foreach(var patch in prepared.Patches)
+        {
+            if(cursor<source.Length)HashRange(cursor,Math.Min(patch.Offset,source.Length));
+            hash.AppendData(patch.Bytes);cursor=patch.Offset+patch.Bytes.LongLength;
+        }
+        if(cursor<source.Length)HashRange(cursor,source.Length);
+        string outputSha=Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        Need(Sha(source)==expectedBaseSha,"Base archive changed during preflight.");
+        return new(expectedBaseSha,outputSha,prepared.OutputLength,prepared.Changes);
     }
 }
