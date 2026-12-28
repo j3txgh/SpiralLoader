@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using SpiralLoader.Runtime.Manifest;
+using SpiralLoader.Api.Manifest;
 
 namespace SpiralLoader.Workbench;
 
@@ -27,4 +28,79 @@ static partial class Workbench
         File.WriteAllText(Path.Combine(folder,"HOW-TO.txt"),guide);
         Print(new{created=true,folder,assetsFolder=Path.Combine(folder,"assets"),archive,scope="authoring template only; not added, enabled or installed",next="Add original files to assets, then add the folder to a profile."});return 0;
     }
+    static int AddOriginalResource(string workspace,string id,string source,string entry)
+    {
+        Require(ID.IsMatch(id),"Choose a workbench-created pack id.");
+        Require(Path.IsPathFullyQualified(source),"Select an absolute path to your original resource file.");
+        Require(PathRules.IsSafeRelativePath(entry)&&entry.Length<=1024,"Choose a safe relative resource entry.");
+        var parts=PathRules.Normalize(entry).Split('/');
+        string[] devices=["CON","PRN","AUX","NUL","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9","LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9"];
+        Require(parts.Length<=32&&parts.All(s=>s.Length is >0 and <=255&&s.IndexOfAny(['<','>','"','|','?','*',':'])<0&&
+            !s.EndsWith('.')&&!s.EndsWith(' ')&&!s.Any(char.IsControl)&&!devices.Contains(s.Split('.')[0],StringComparer.OrdinalIgnoreCase)),"Invalid or nonportable resource entry.");
+        // Archives and executables are not original resource inputs.
+        string[] rejectedExtensions=[".wad",".exe",".dll",".com",".bat",".cmd",".ps1",".msi",".sys",".scr",".lnk"];
+        Require(!rejectedExtensions.Contains(Path.GetExtension(source),StringComparer.OrdinalIgnoreCase)&&
+            !rejectedExtensions.Contains(Path.GetExtension(entry),StringComparer.OrdinalIgnoreCase),"Choose a resource file, not an archive, executable or launcher.");
+        string authored=SafeDir(Path.Combine(workspace,"authored")),folder=SafeDir(Path.Combine(authored,id));
+        var package=Inspect(folder);
+        Require(package.Id==id,"Authored pack identity changed.");
+        var manifest=Manifest(folder);
+        Require(manifest.Assets.Count==1&&manifest.Assets[0].Kind==AssetKind.Wad&&manifest.Assets[0].Source=="assets"&&
+            manifest.Assemblies.Count==0&&manifest.Entrypoints.Values.All(v=>v.Count==0),"This command accepts only locally authored data-only resource packs.");
+        string assets=SafeDir(Path.Combine(folder,"assets"));
+        long total=0;int count=0;
+        var pending=new Stack<string>();pending.Push(folder);
+        while(pending.Count!=0)foreach(string item in Directory.EnumerateFileSystemEntries(SafeDir(pending.Pop()))){
+            Require(++count<=1024,"Package entry cap exceeded.");
+            var attr=File.GetAttributes(item);Require((attr&FileAttributes.ReparsePoint)==0,"Linked package entries are not supported.");
+            if((attr&FileAttributes.Directory)!=0)pending.Push(item);else total=checked(total+new FileInfo(SafeFile(item)).Length);
+        }
+        // Preflight case-folded sibling conflicts and count any newly created directories.
+        string parent=assets;int needed=1;bool absentParent=false;
+        foreach(string part in parts[..^1]){
+            if(!absentParent){
+                var existing=Directory.EnumerateFileSystemEntries(SafeDir(parent))
+                    .FirstOrDefault(x=>Path.GetFileName(x).Equals(part,StringComparison.OrdinalIgnoreCase));
+                if(existing!=null){
+                    Require(Path.GetFileName(existing)==part&&Directory.Exists(existing),"Resource directory name conflicts with an existing entry.");
+                    parent=SafeDir(existing);continue;
+                }
+                absentParent=true;
+            }
+            needed++;parent=Path.Combine(parent,part);
+        }
+        if(!absentParent)Require(!Directory.EnumerateFileSystemEntries(SafeDir(parent)).Any(x=>Path.GetFileName(x).Equals(parts[^1],StringComparison.OrdinalIgnoreCase)),"Resource entry already exists; existing files were not changed.");
+        Require(count+needed<=1024,"Package entry cap would be exceeded.");
+        string destination=Path.Combine(parent,parts[^1]);
+        string temporary=Path.Combine(authored,"resource-import-"+Guid.NewGuid().ToString("N")+".tmp");
+        long size;string hash;
+        try{
+            using(var input=File.OpenRead(SafeFile(source))){
+                size=input.Length;Require(total+size<=Limit,"Package byte limit would be exceeded.");
+                using var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                var data=WadPayload(input,size,output);
+                Require(input.ReadByte()==-1&&input.Length==size,"Source changed while importing.");
+                hash=data.sha;output.Flush(true);
+            }
+            using(var readback=File.OpenRead(SafeFile(temporary)))
+                Require(readback.Length==size&&WadPayload(readback,size,null).sha==hash,"Imported resource verification failed.");
+            Require(Inspect(folder).Sha256==package.Sha256,"Pack changed while importing; review it again.");
+            parent=assets;
+            foreach(string part in parts[..^1]){
+                var existing=Directory.EnumerateFileSystemEntries(SafeDir(parent))
+                    .FirstOrDefault(x=>Path.GetFileName(x).Equals(part,StringComparison.OrdinalIgnoreCase));
+                Require(existing==null||Path.GetFileName(existing)==part&&Directory.Exists(existing),"Resource directory conflict.");
+                parent=CreateOwnedDir(parent,part);
+            }
+            Require(!Directory.EnumerateFileSystemEntries(SafeDir(parent)).Any(x=>Path.GetFileName(x).Equals(parts[^1],StringComparison.OrdinalIgnoreCase)),"Resource entry already exists.");
+            destination=Path.Combine(parent,parts[^1]);
+            File.Move(temporary,destination,overwrite:false);
+        } finally {
+            if(File.Exists(temporary))File.Delete(SafeFile(temporary));
+        }
+        Print(new{added=true,id,entry=PathRules.Normalize(entry),resourcePath=destination,bytes=size,sha256=hash,
+            scope="Original resource copied to authored pack only; no profile or stage changed.",next="Review edits before enabling and staging the updated pack."});
+        return 0;
+    }
+
 }

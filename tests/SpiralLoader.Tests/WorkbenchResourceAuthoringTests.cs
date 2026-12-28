@@ -32,7 +32,21 @@ public sealed class WorkbenchResourceAuthoringTests
         byte[] originalManifest=File.ReadAllBytes(Path.Combine(folder,"spiralmod.json"));
         await Reject("create-resource","my-pack","Other.wad");
         Assert.Equal(originalManifest,File.ReadAllBytes(Path.Combine(folder,"spiralmod.json")));
-        string file=Path.Combine(assets,"original.txt");File.WriteAllText(file,"first original revision");
+        string original=Path.Combine(temp.Path,"original.txt");File.WriteAllText(original,"first original revision");
+        await Reject("add-original-resource","my-pack",original,"../outside.txt");
+        await Reject("add-original-resource","my-pack",original,"CON.txt");
+        await Reject("add-original-resource","my-pack",original,"run.exe");
+        await Reject("add-original-resource","my-pack","original.txt","original.txt");
+        await Reject("add-original-resource","missing",original,"original.txt");
+        using var imported=await Run("add-original-resource","my-pack",original,"nested/original.txt");
+        string file=Path.Combine(assets,"nested","original.txt");
+        Assert.Equal("first original revision",File.ReadAllText(file));
+        Assert.Equal(file,imported.RootElement.GetProperty("resourcePath").GetString());
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original))).ToLowerInvariant(),imported.RootElement.GetProperty("sha256").GetString());
+        await Reject("add-original-resource","my-pack",original,"nested/original.txt");
+        await Reject("add-original-resource","my-pack",original,"Nested/other.txt");
+        await Reject("add-original-resource","my-pack",original,"nested/Original.txt");
+        Assert.Equal("first original revision",File.ReadAllText(file));
         using var create=await Run("create","test-profile");
         using var add=await Run("add","test-profile",folder);
         using var enable=await Run("enable","test-profile","my-pack");
@@ -52,7 +66,7 @@ public sealed class WorkbenchResourceAuthoringTests
         using var restored=await Run("stage-rollback","test-profile");
         Assert.Equal(first,restored.RootElement.GetProperty("revision").GetString());
         string modDir=restored.RootElement.GetProperty("modsDirectory").GetString()!;
-        Assert.Equal("first original revision",File.ReadAllText(Path.Combine(modDir,"my-pack","assets","original.txt")));
+        Assert.Equal("first original revision",File.ReadAllText(Path.Combine(modDir,"my-pack","assets","nested","original.txt")));
         Assert.Equal("second original revision",File.ReadAllText(file));
     }
 }
