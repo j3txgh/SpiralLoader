@@ -29,7 +29,8 @@ internal static class Program
             int workflow=Array.IndexOf(args,"--headless-workflow");
             if(workflow>=0) {
                 if(workflow+2>=args.Length) throw new ArgumentException("Headless workflow requires a new local workspace and first-party package directory.");
-                var demo=window.RunHeadlessWorkflow(args[workflow+1],args[workflow+2]);
+                int archive=Array.IndexOf(args,"--archive");
+                var demo=window.RunHeadlessWorkflow(args[workflow+1],args[workflow+2],archive>=0&&archive+1<args.Length?args[archive+1]:null);
                 var until=DateTime.UtcNow.AddMinutes(3);
                 while(!demo.IsCompleted&&DateTime.UtcNow<until) {
                     Dispatcher.UIThread.RunJobs();
@@ -75,6 +76,9 @@ public sealed class MainWindow:Window
     readonly TextBox profileName=new(){Watermark="New profile id",MinWidth=110};
     readonly TextBox resourceId=new(){Watermark="Resource pack id"};
     readonly TextBox archiveTarget=new(){Watermark="Relative .wad target"};
+    readonly TextBox wadFile=new(){Watermark="Local WAD file"};
+    readonly TextBox wadSearch=new(){Watermark="Search entry names"};
+    int? wadNext; string? previousWad,previousSearch;
     readonly ComboBox profiles=new(){MinWidth=130,HorizontalAlignment=HorizontalAlignment.Stretch};
     readonly ListBox mods=new(){MinHeight=48,Background=new SolidColorBrush(Color.Parse("#1C192A"))};
     readonly TextBlock status=new(){Text="Choose or initialize a local workspace. Nothing starts automatically.",TextWrapping=TextWrapping.Wrap};
@@ -89,7 +93,7 @@ public sealed class MainWindow:Window
     {
         Title="SpiralLoader | Mod Workbench"; Width=1050;Height=730;MinWidth=740;MinHeight=520;
         Background=new SolidColorBrush(Color.Parse("#181525"));
-        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(archiveTarget,"Archive target");
+        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries");
         var root=new Grid{Margin=new Thickness(22),RowDefinitions=new RowDefinitions("Auto,Auto,*,Auto")};
         var header=new StackPanel{Spacing=4};
         header.Children.Add(new TextBlock{Text="SPIRALLOADER",FontSize=13,FontWeight=FontWeight.SemiBold,Foreground=new SolidColorBrush(Color.Parse("#C5A76A"))});
@@ -122,6 +126,11 @@ public sealed class MainWindow:Window
         sidebar.Children.Add(Heading("Create a resource pack"));
         sidebar.Children.Add(resourceId); sidebar.Children.Add(archiveTarget);
         sidebar.Children.Add(Button("Create pack folder",()=>Action("Create resource pack",async()=>{ var result=await Client.Run("create-resource",resourceId.Text??"",archiveTarget.Text??""); details.Text=result.ToString(); })));
+        sidebar.Children.Add(new Separator());
+        sidebar.Children.Add(Heading("Inspect a local archive"));
+        sidebar.Children.Add(wadFile); sidebar.Children.Add(Button("Browse WAD",BrowseWad));
+        sidebar.Children.Add(wadSearch); sidebar.Children.Add(Button("Search archive",()=>InspectWadPage(false)));
+        sidebar.Children.Add(Button("Next archive page",()=>InspectWadPage(true)));
         var sideScroll=new ScrollViewer{Content=sidebar,VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};
         work.Children.Add(Card(sideScroll));
         var main=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto,Auto,*"),RowSpacing=7};
@@ -151,16 +160,28 @@ public sealed class MainWindow:Window
         button.Click+=async (_,_)=>await execute();actions.Add(button);return button;
     }
     async Task Action(string label,Func<Task> execute) {
-        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;
+        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(Exception e){status.Text=label+" failed. "+e.Message;details.Text=e.Message;}
-        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;}
+        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;}
     }
     async Task BrowseWorkspace() {
         var chosen=await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions{Title="Choose an existing workbench workspace",AllowMultiple=false});
         if(chosen.Count==1&&chosen[0].TryGetLocalPath() is string path) workspace.Text=path;
     }
+    async Task BrowseWad() {
+        var chosen=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Choose a local WAD archive",AllowMultiple=false,FileTypeFilter=[new FilePickerFileType("WAD archive"){Patterns=["*.wad"]}]});
+        if(chosen.Count==1&&chosen[0].TryGetLocalPath() is string path) wadFile.Text=path;
+    }
+    async Task InspectWadPage(bool next)=>await Action("Inspect archive",async()=>{
+        string path=wadFile.Text??"",query=wadSearch.Text??"";
+        if(next&&(wadNext==null||path!=previousWad||query!=previousSearch))throw new InvalidOperationException("No next page. Start a new search.");
+        var result=await Client.Run("inspect-wad",path,query,(next?wadNext!.Value:0).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        previousWad=path; previousSearch=query;
+        var page=result.GetProperty("nextOffset"); wadNext=page.ValueKind==JsonValueKind.Number?page.GetInt32():null;
+        details.Text=result.ToString();
+    });
     async Task RefreshProfiles()=>await RefreshProfiles(CurrentProfile);
     async Task RefreshProfiles(string? preferred) {
         var result=await Client.Run("list");
@@ -190,7 +211,7 @@ public sealed class MainWindow:Window
             throw new IOException(status.Text);
     }
 
-    internal async Task RunHeadlessWorkflow(string path,string package) {
+    internal async Task RunHeadlessWorkflow(string path,string package,string? archive) {
         workspace.Text=path;
         await ClickHeadless("Initialize");
         profileName.Text="demo-profile"; await ClickHeadless("Create");
@@ -223,6 +244,12 @@ public sealed class MainWindow:Window
         resourceId.Text="my-resources"; archiveTarget.Text="GameData/Root.wad"; await ClickHeadless("Create pack folder");
         using(var created=JsonDocument.Parse(details.Text??""))
             if(!File.Exists(Path.Combine(created.RootElement.GetProperty("folder").GetString()!,"spiralmod.json"))) throw new IOException("Resource pack was not created.");
+        if(archive!=null) {
+            wadFile.Text=archive;wadSearch.Text=".dds";await ClickHeadless("Search archive");
+            using(var firstPage=JsonDocument.Parse(details.Text??"")) if(firstPage.RootElement.GetProperty("entries").GetArrayLength()!=200) throw new IOException("Archive first page mismatch.");
+            await ClickHeadless("Next archive page");
+            using(var lastPage=JsonDocument.Parse(details.Text??"")) if(lastPage.RootElement.GetProperty("entries").GetArrayLength()!=1) throw new IOException("Archive last page mismatch.");
+        }
         Console.WriteLine("Workbench desktop buttons, actual bundled CLI, stage plan, disable and rollback passed headlessly.");
     }
 

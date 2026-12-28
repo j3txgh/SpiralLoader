@@ -66,3 +66,14 @@ dotnet $wb $work create-resource my-resources GameData/Root.wad
 The workbench creates a new `authored/my-resources` directory, a valid data-only manifest, an `assets/` directory and a short guide. It refuses to overwrite an existing pack. Add original resources into `assets/` using their intended relative entry names, then add that package folder to a profile, enable and stage. The selected archive is an author-provided target, not a verified compatibility claim.
 
 Use **Refresh reviewed bytes** (CLI `refresh <profile> <modid>`) after editing a package. It re-reads the same id and new digest, disables the package for review, and revalidates the profile before saving. Re-enable intentionally before creating a new stage. Old staged revisions remain independent; profile rollback and stage rollback do not replace authoring files.
+
+## Search a local WAD archive
+
+In **Inspect a local archive**, browse to a legally supplied local `.wad`, enter a filename substring such as `.dds`, and select **Search archive**. **Next archive page** continues the same search. CLI equivalent:
+
+```powershell
+dotnet $wb $work inspect-wad "C:\path\to\Root.wad" .dds
+dotnet $wb $work inspect-wad "C:\path\to\Root.wad" .dds 200
+```
+
+The bounded KIWAD directory reader handles versions 1 and 2, reports metadata only, and returns at most 200 results per page. It rejects malformed directories and out-of-file offsets, flags case-insensitive duplicate names and marks paths unsuitable for a relative resource entry. No archive payloads are read, decoded, copied, repacked or verified against their CRC. Original installations remain unchanged. Metadata does not establish runtime compatibility or permission to redistribute assets. Reference: [Imcodec's BSD-3-Clause archive parser](https://github.com/Jooty/Imcodec/blob/58022ba25c36a9be6132c6f044b6dc9ba7220f0f/src/Imcodec.Wad/ArchiveParser.cs).
