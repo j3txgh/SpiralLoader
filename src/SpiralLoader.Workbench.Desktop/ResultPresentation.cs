@@ -26,6 +26,7 @@ internal sealed record ResultPresentation(string Headline,string[] Rows)
             string dimensions=status=="header-valid"?$"{Text(texture,"width")} x {Text(texture,"height")}; {Text(texture,"mipLevels")} mip levels":status;
             return new($"{Text(texture,"format")} original resource: {dimensions}.",["Entry: "+Text(result,"entry"),"Target: "+Text(result,"target"),"Source pack: "+Text(result,"modId"),"Bytes: "+Text(result,"bytes"),"SHA-256: "+Text(result,"sha256"),Text(texture,"detail")]);
         }
+        if(Has(result,"imported"))return new("Imported data-only pack. Select a profile and add it when ready.",[Text(result,"id")+" | "+Text(result,"version"),Text(result,"folder"),"Package SHA-256: "+Text(result,"packageSha256"),"No imported pack was enabled, staged or executed."]);
         if(Has(result,"packagePath"))return new($"Portable mod ZIP verified; {Number(result,"files")} files.",[Text(result,"packagePath"),"SHA-256: "+Text(result,"sha256"),"Local export only. Review redistribution rights before sharing."]);
         if(Has(result,"archivePath"))return new($"{Number(result,"resources")} original mod resources verified in test WAD.",["Target: "+Text(result,"target"),Text(result,"archivePath"),"SHA-256: "+Text(result,"sha256"),"Original files only. Not an installed game archive."]);
         if(Has(result,"bundlePath")) return new($"{Number(result,"resources")} resources verified in offline bundle.",[Text(result,"bundlePath"),"SHA-256: "+Text(result,"sha256"),"Not installed into the game."]);

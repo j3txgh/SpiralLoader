@@ -54,5 +54,31 @@ public sealed class WorkbenchAuthoredPackageTests
         using var repeat=await Run("package-authored","my-pack");
         Assert.Equal(original,File.ReadAllBytes(repeat.RootElement.GetProperty("packagePath").GetString()!));
         using var emptyProfiles=await Run("list");Assert.Empty(emptyProfiles.RootElement.EnumerateArray());
+        string receiver=Path.Combine(temp.Path,"receiver");
+        async Task<JsonDocument> Receive(int code,params string[] args){
+            var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,receiver,..args]);
+            Assert.True(r.ExitCode==code,r.Output);
+            return code==0?JsonDocument.Parse(r.Output):JsonDocument.Parse("{}");
+        }
+        using var initialized=await Receive(0,"init");
+        string bad=Path.Combine(temp.Path,"bad.zip");
+        foreach(string name in new[]{"../outside.txt","assets/Original.txt","assets/original.txt/child.txt","assets/run.exe"}){
+            File.WriteAllBytes(bad,original);
+            using(var zip=ZipFile.Open(bad,ZipArchiveMode.Update))zip.CreateEntry(name);
+            using var rejected=await Receive(1,"import-authored-package",bad);
+        }
+        File.WriteAllBytes(bad,original);
+        using(var zip=ZipFile.Open(bad,ZipArchiveMode.Update)){
+            var link=zip.CreateEntry("assets/rejected-link");link.ExternalAttributes=unchecked((int)0xa0000000);
+        }
+        using var rejectedLink=await Receive(1,"import-authored-package",bad);
+        using var inventory=await Receive(0,"list-authored");Assert.Empty(inventory.RootElement.GetProperty("packs").EnumerateArray());
+        Assert.False(File.Exists(Path.Combine(receiver,"outside.txt")));
+        using var imported=await Receive(0,"import-authored-package",path);
+        Assert.Equal(receipt.RootElement.GetProperty("packageSha256").GetString(),imported.RootElement.GetProperty("packageSha256").GetString());
+        Assert.Equal("Original authored example.",File.ReadAllText(Path.Combine(imported.RootElement.GetProperty("folder").GetString()!,"assets","original.txt")));
+        using var duplicate=await Receive(1,"import-authored-package",path);
+        using var repack=await Receive(0,"package-authored","my-pack");
+        Assert.Equal(original,File.ReadAllBytes(repack.RootElement.GetProperty("packagePath").GetString()!));
     }
 }

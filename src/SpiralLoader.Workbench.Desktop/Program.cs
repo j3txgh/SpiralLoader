@@ -87,6 +87,7 @@ public sealed class MainWindow:Window
     readonly TextBox metadataDescription=new(){Watermark="Description",AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MaxHeight=90};
     readonly Expander metadataEditor=new(){Header="Edit pack details",IsExpanded=false};
     readonly Expander packExport=new(){Header="Portable mod ZIP",IsExpanded=false};
+    readonly TextBox portableZip=new(){Watermark="Trusted local mod ZIP"};
     string? metadataWorkspace,metadataId,metadataHash;
     readonly TextBox wadFile=new(){Watermark="Local WAD file"};
     readonly TextBox wadSearch=new(){Watermark="Search entry names"};
@@ -117,7 +118,7 @@ public sealed class MainWindow:Window
     {
         Title="SpiralLoader | Mod Workbench"; Width=1050;Height=730;MinWidth=740;MinHeight=520;
         Background=new SolidColorBrush(Color.Parse("#181525"));
-        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(authoredPacks,"Existing authored resource packs"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts"); AutomationProperties.SetName(stagedWadTargets,"Reviewed staged archive target"); AutomationProperties.SetName(stagedEntries,"Staged original resource entries"); AutomationProperties.SetName(stagedEntryFilter,"Filter staged original entries"); AutomationProperties.SetName(originalFile,"Original resource file"); AutomationProperties.SetName(originalEntry,"Relative resource entry"); AutomationProperties.SetName(metadataName,"Pack display name"); AutomationProperties.SetName(metadataVersion,"Pack version"); AutomationProperties.SetName(metadataDescription,"Pack description");
+        AutomationProperties.SetName(workspace,"Workbench workspace"); AutomationProperties.SetName(profileName,"New profile name"); AutomationProperties.SetName(profiles,"Mod profiles"); AutomationProperties.SetName(mods,"Packages in selected profile"); AutomationProperties.SetName(details,"Latest action result"); AutomationProperties.SetName(resourceId,"Resource pack id"); AutomationProperties.SetName(authoredPacks,"Existing authored resource packs"); AutomationProperties.SetName(archiveTarget,"Archive target"); AutomationProperties.SetName(wadFile,"Local WAD file"); AutomationProperties.SetName(wadSearch,"Search archive entries"); AutomationProperties.SetName(resultRows,"Result entries and conflicts"); AutomationProperties.SetName(stagedWadTargets,"Reviewed staged archive target"); AutomationProperties.SetName(stagedEntries,"Staged original resource entries"); AutomationProperties.SetName(stagedEntryFilter,"Filter staged original entries"); AutomationProperties.SetName(originalFile,"Original resource file"); AutomationProperties.SetName(originalEntry,"Relative resource entry"); AutomationProperties.SetName(metadataName,"Pack display name"); AutomationProperties.SetName(metadataVersion,"Pack version"); AutomationProperties.SetName(metadataDescription,"Pack description"); AutomationProperties.SetName(portableZip,"Trusted local portable mod ZIP");
         var root=new Grid{Margin=new Thickness(18),RowDefinitions=new RowDefinitions("Auto,Auto,Auto,*,Auto")};
         var header=new StackPanel{Spacing=4};
         header.Children.Add(new TextBlock{Text="SPIRALLOADER",FontSize=13,FontWeight=FontWeight.SemiBold,Foreground=new SolidColorBrush(Color.Parse("#C5A76A"))});
@@ -177,6 +178,13 @@ public sealed class MainWindow:Window
         exportFields.Children.Add(new TextBlock{Text="Creates a local ZIP of your authored original data only. Share only files you are entitled to redistribute.",TextWrapping=TextWrapping.Wrap,FontSize=12});
         exportFields.Children.Add(Button("Export local mod ZIP",()=>Action("Export local mod ZIP",async()=>PresentResult(await Client.Run("package-authored",resourceId.Text??"")))));
         exportFields.Children.Add(Button("Verify local mod ZIP",()=>Action("Verify local mod ZIP",async()=>PresentResult(await Client.Run("verify-authored-package",resourceId.Text??"")))));
+        exportFields.Children.Add(new Separator());
+        exportFields.Children.Add(portableZip);
+        exportFields.Children.Add(Button("Browse local mod ZIP",BrowsePortableZip));
+        exportFields.Children.Add(Button("Import local mod ZIP",()=>Action("Import local mod ZIP",async()=>{
+            var result=await Client.Run("import-authored-package",portableZip.Text??"");
+            resourceId.Text=result.GetProperty("id").GetString();await RefreshAuthoredPacks(false);PresentResult(result);
+        })));
         packExport.Content=exportFields;packPanel.Children.Add(packExport);
         packPanel.Children.Add(Heading("Add an original file"));
         packPanel.Children.Add(new TextBlock{Text="Use the pack id above and an original or appropriately licensed data file. Existing resources stay unchanged.",TextWrapping=TextWrapping.Wrap,FontSize=12});
@@ -259,12 +267,12 @@ public sealed class MainWindow:Window
         button.Click+=async (_,_)=>await execute();actions.Add(button);return button;
     }
     async Task Action(string label,Func<Task> execute) {
-        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;authoredPacks.IsEnabled=false;metadataName.IsEnabled=false;metadataVersion.IsEnabled=false;metadataDescription.IsEnabled=false;stagedEntries.IsEnabled=false;stagedEntryFilter.IsEnabled=false;
+        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;authoredPacks.IsEnabled=false;metadataName.IsEnabled=false;metadataVersion.IsEnabled=false;metadataDescription.IsEnabled=false;portableZip.IsEnabled=false;stagedEntries.IsEnabled=false;stagedEntryFilter.IsEnabled=false;
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(WorkbenchCommandException e) when(e.Result is JsonElement result) {status.Text=label+" failed. "+e.Message;PresentResult(result);}
         catch(Exception e){status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
-        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;}
+        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;portableZip.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;}
     }
     void PresentResult(JsonElement result) {
         details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
@@ -296,6 +304,10 @@ public sealed class MainWindow:Window
         authoredPacks.ItemsSource=ids;
         if(ids.Contains(preferred??""))authoredPacks.SelectedItem=preferred;
         if(present)PresentResult(result);
+    }
+    async Task BrowsePortableZip() {
+        var chosen=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Choose a trusted local original mod ZIP",AllowMultiple=false,FileTypeFilter=[new FilePickerFileType("Portable mod ZIP"){Patterns=["*.zip"]}]});
+        if(chosen.Count==1&&chosen[0].TryGetLocalPath() is string path)portableZip.Text=path;
     }
     async Task BrowseOriginalFile() {
         var chosen=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Choose your original or appropriately licensed resource file",AllowMultiple=false});
@@ -488,10 +500,10 @@ public sealed class MainWindow:Window
         originalFile.Text=secondInput;originalEntry.Text="second.txt";await ClickHeadless("Add original resource");
         mods.SelectedItem=(mods.ItemsSource as PackageRow[])?.Single(row=>row.Id=="my-resources");
         packExport.IsExpanded=true;await ClickHeadless("Export local mod ZIP");
-        string portableHash;
+        string portableHash,portablePath,packageHash;
         using(var portable=JsonDocument.Parse(details.Text??"")){
             if(!File.Exists(portable.RootElement.GetProperty("packagePath").GetString())||!resultHeadline.Text!.Contains("Portable mod ZIP"))throw new IOException("Portable mod ZIP export failed.");
-            portableHash=portable.RootElement.GetProperty("sha256").GetString()!;
+            portableHash=portable.RootElement.GetProperty("sha256").GetString()!;portablePath=portable.RootElement.GetProperty("packagePath").GetString()!;packageHash=portable.RootElement.GetProperty("packageSha256").GetString()!;
         }
         await ClickHeadless("Verify local mod ZIP");using(var portable=JsonDocument.Parse(details.Text??""))if(portable.RootElement.GetProperty("sha256").GetString()!=portableHash)throw new IOException("Portable mod ZIP verification failed.");
         await ClickHeadless("Review edits");
@@ -500,6 +512,13 @@ public sealed class MainWindow:Window
         await ClickHeadless("Load staged archive targets");await ClickHeadless("Verify original test WAD");
         using(var unchanged=JsonDocument.Parse(details.Text??""))
             if(unchanged.RootElement.GetProperty("sha256").GetString()!=archiveHash)throw new IOException("Authored edit changed the existing stage.");
+        workspace.Text=Path.Combine(Path.GetDirectoryName(path)!,"receiver-"+Guid.NewGuid().ToString("N"));
+        await ClickHeadless("Initialize");portableZip.Text=portablePath;await ClickHeadless("Import local mod ZIP");
+        using(var importedPack=JsonDocument.Parse(details.Text??"")){
+            if(importedPack.RootElement.GetProperty("packageSha256").GetString()!=packageHash||
+                resourceId.Text!="my-resources"||CurrentProfile!=null||!resultHeadline.Text!.Contains("Imported data-only pack"))
+                throw new IOException("Portable ZIP import did not preserve the package or isolation.");
+        }
         Console.WriteLine("Workbench desktop buttons, actual bundled CLI, stage plan, disable and rollback passed headlessly.");
     }
 
