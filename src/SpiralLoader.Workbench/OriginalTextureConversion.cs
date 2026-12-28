@@ -2,12 +2,14 @@
 // Original image conversion only. PNG filtering/chunk reference: https://www.w3.org/TR/png-3/
 using System.Buffers.Binary;
 using System.IO.Compression;
+using SpiralLoader.Runtime.Assets;
+using SpiralLoader.Runtime.Manifest;
 
 namespace SpiralLoader.Workbench;
 
 static partial class Workbench
 {
-    static (byte[] dds,int width,int height,int mipLevels) OriginalPngAsDds(byte[] file,bool mipmaps)
+    static (byte[] dds,int width,int height,int mipLevels) OriginalPngAsDds(byte[] file,bool mipmaps,int maxLevels=int.MaxValue)
     {
         Require(file.Length is >=33 and <=8*1024*1024&&file.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}),"Select a bounded PNG file.");
         int position=8,chunks=0,width=0,height=0,bpp=0;bool idat=false,afterIdat=false,ended=false;
@@ -73,7 +75,7 @@ static partial class Workbench
             using var chain=new MemoryStream();
             chain.Write(dds);
             byte[] pixels=dds[128..];int w=width,h=height;
-            while(w>1||h>1){
+            while((w>1||h>1)&&levels<maxLevels){
                 int nw=Math.Max(1,w/2),nh=Math.Max(1,h/2);
                 byte[] down=new byte[checked(nw*nh*4)];
                 for(int y=0;y<nh;y++)for(int x=0;x<nw;x++){
@@ -94,23 +96,83 @@ static partial class Workbench
         return(dds,width,height,levels);
     }
 
-    static int ConvertOriginalPng(string workspace,string id,string source,string entry,bool mipmaps,string format="bgra8")
+    static byte[] ReadOriginalPng(string source)
     {
-        Require(Path.IsPathFullyQualified(source)&&Path.GetExtension(source).Equals(".png",StringComparison.OrdinalIgnoreCase)&&Path.GetExtension(entry).Equals(".dds",StringComparison.OrdinalIgnoreCase),"Choose a local original PNG and a new DDS entry.");
-        AuthoredPackPath(workspace,id);PortableResourceParts(entry);
-        byte[] file;
-        using(var stream=File.OpenRead(SafeFile(source))){
-            Require(stream.Length is >0 and <=8*1024*1024,"PNG exceeds the 8 MiB input limit.");
-            file=new byte[(int)stream.Length];stream.ReadExactly(file);Require(stream.ReadByte()==-1,"PNG source changed.");
-        }
-        var converted=OriginalPngAsDds(file,mipmaps);
-        if(format!="bgra8")converted.dds=ClientDdsCompression.Encode(converted.dds,converted.width,converted.height,converted.mipLevels,format);
+        Require(Path.IsPathFullyQualified(source)&&Path.GetExtension(source).Equals(".png",StringComparison.OrdinalIgnoreCase),"Choose a local original PNG.");
+        using var stream=File.OpenRead(SafeFile(source));
+        Require(stream.Length is >0 and <=8*1024*1024,"PNG exceeds the 8 MiB input limit.");
+        byte[] file=new byte[(int)stream.Length];stream.ReadExactly(file);Require(stream.ReadByte()==-1,"PNG source changed.");
+        return file;
+    }
+
+    static string FileSha(byte[] file)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)).ToLowerInvariant();
+
+    static int AddConvertedTexture(string workspace,string id,string entry,byte[] dds,object metadata)
+    {
         string temp=Path.Combine(SafeDir(Path.Combine(workspace,"authored")),"original-convert-"+Guid.NewGuid().ToString("N")+".dds");
         try{
-            using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){output.Write(converted.dds);output.Flush(true);}
-            return AddOriginalResource(workspace,id,temp,entry,new{format=format=="bgra8"?"Uncompressed BGRA8 DDS":format.ToUpperInvariant()+" client DDS",converted.width,converted.height,converted.mipLevels,sourceSha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)).ToLowerInvariant()});
+            using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){output.Write(dds);output.Flush(true);}
+            return AddOriginalResource(workspace,id,temp,entry,metadata);
         }finally{
             if(File.Exists(temp))File.Delete(SafeFile(temp));
         }
+    }
+
+    static int ConvertOriginalPng(string workspace,string id,string source,string entry,bool mipmaps,string format="bgra8")
+    {
+        Require(Path.GetExtension(entry).Equals(".dds",StringComparison.OrdinalIgnoreCase),"Choose a DDS entry.");
+        AuthoredPackPath(workspace,id);PortableResourceParts(entry);
+        byte[] file=ReadOriginalPng(source);
+        var converted=OriginalPngAsDds(file,mipmaps);
+        if(format!="bgra8")converted.dds=ClientDdsCompression.Encode(converted.dds,converted.width,converted.height,converted.mipLevels,format);
+        return AddConvertedTexture(workspace,id,entry,converted.dds,new{format=format=="bgra8"?"Uncompressed BGRA8 DDS":format.ToUpperInvariant()+" client DDS",converted.width,converted.height,converted.mipLevels,sourceSha256=FileSha(file)});
+    }
+
+    static ClientTextureTarget ReadClientTextureTarget(string archive,string baseSha,string entry)
+    {
+        Require(Path.IsPathFullyQualified(archive)&&Path.GetExtension(archive).Equals(".wad",StringComparison.OrdinalIgnoreCase),"Choose an absolute local BYOD WAD.");
+        PortableResourceParts(entry);
+        using var stream=File.OpenRead(SafeFile(archive));
+        return ClientTextureArchive.Inspect(stream,baseSha,PathRules.Normalize(entry));
+    }
+
+    static int InspectClientTexture(string archive,string baseSha,string entry)
+    {
+        var target=ReadClientTextureTarget(archive,baseSha,entry);
+        Print(new{target,scope="Verified local DDS layout metadata only; no original pixels extracted or exported."});
+        return 0;
+    }
+
+    static int ConvertClientPng(string workspace,string id,string originalPng,string archive,string baseSha,string entry)
+    {
+        var manifest=Manifest(AuthoredPackPath(workspace,id));
+        Require(Path.GetFileName(archive).Equals(Path.GetFileName(PathRules.Normalize(manifest.Assets[0].Target)),StringComparison.OrdinalIgnoreCase),
+            "Local WAD filename must match the authored pack target.");
+        var target=ReadClientTextureTarget(archive,baseSha,entry);
+        var layout=target.Layout;
+        Require(layout.Width<=2048&&layout.Height<=2048,"Target dimensions exceed the original PNG authoring limit.");
+        byte[] file=ReadOriginalPng(originalPng);
+        var converted=OriginalPngAsDds(file,layout.Mips>1,(int)layout.Mips);
+        Require(converted.width==layout.Width&&converted.height==layout.Height&&converted.mipLevels==layout.Mips,
+            $"Original PNG must match target dimensions {layout.Width}x{layout.Height} and {layout.Mips} levels; no automatic resizing.");
+        byte[] dds=converted.dds;
+        if(layout.Format.StartsWith("bc",StringComparison.Ordinal))
+            dds=ClientDdsCompression.Encode(dds,converted.width,converted.height,converted.mipLevels,layout.Format);
+        else
+        {
+            for(int i=128;i<dds.Length;i+=4){
+                Require(layout.Alpha!=0||dds[i+3]==255,"The local target has no alpha channel; use opaque original art.");
+                if(layout.Format=="rgba8")(dds[i],dds[i+2])=(dds[i+2],dds[i]);
+            }
+        }
+        // Reproduce the validated layout fields, not the original DDS header or
+        // pixels. Build retains the original archive header independently.
+        BinaryPrimitives.WriteUInt32LittleEndian(dds.AsSpan(20),layout.Pitch);
+        uint[] fields=[layout.Flags,layout.FourCc,layout.Bits,layout.Red,layout.Green,layout.Blue,layout.Alpha];
+        for(int i=0;i<fields.Length;i++)BinaryPrimitives.WriteUInt32LittleEndian(dds.AsSpan(80+i*4),fields[i]);
+        ClientTextureArchive.VerifyLayout(dds,target);
+        return AddConvertedTexture(workspace,id,entry,dds,new{format=layout.Format,width=layout.Width,height=layout.Height,mipLevels=layout.Mips,
+            sourceSha256=FileSha(file),target=target.Entry,baseSha256=target.BaseSha256,textureSha256=target.TextureSha256,
+            targetBytes=target.DecodedBytes,scope="Original pixels encoded to exact reviewed local target layout; no base pixels copied."});
     }
 }

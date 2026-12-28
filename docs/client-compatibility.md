@@ -134,3 +134,28 @@ dotnet SpiralLoader.Workbench.dll <workspace> convert-original-png <pack> <absol
 Add `mipmaps` when the reviewed target has a complete mip chain. Compression
 is lossy, not a claim of equivalent game rendering. The existing matching
 and immutable base checks still apply, and only original art is portable.
+
+### Author directly against an exact local client texture
+
+The original PNG authoring path can now derive the exact target DDS layout from
+a user's own explicitly selected local WAD. Supply its reviewed SHA-256 and the
+case-sensitive existing entry path. The inspection verifies the bounded archive
+directory, target checksum, and DDS layout before reporting metadata only: no
+original pixels or archive contents are saved or exported.
+
+```powershell
+dotnet SpiralLoader.Workbench.dll <workspace> inspect-client-texture <absolute-local-Root.wad> <base-sha256> <existing-entry.dds>
+dotnet SpiralLoader.Workbench.dll <workspace> convert-client-png <pack> <absolute-original.png> <absolute-local-Root.wad> <base-sha256> <existing-entry.dds>
+```
+
+The conversion accepts the matching source dimensions, generates the verified
+number of mip levels (even a partial chain), encodes original RGB/RGBA pixels to
+the target's BC1/BC2/BC3 or supported 32-bit channel layout, and validates the
+result against the target's exact decoded size, pitch, flags and masks. It rejects
+wrong dimensions, stale hashes, wrong archive filenames, unknown entries,
+unsupported layouts, nonopaque art for a target without alpha, and overwrites.
+Compressed formats remain lossy; no automatic resizing. Only the new original
+DDS is added to the authored pack. The original archive is opened read-only.
+You must still review and stage the pack, record the local WAD reference, and run
+`build-client-textures` to create the separate complete local client archive.
+No game installation or in-game rendering is implied.

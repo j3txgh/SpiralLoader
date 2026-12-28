@@ -12,6 +12,16 @@ namespace SpiralLoader.Runtime.Assets;
 internal record ClientTextureReplacement(string Entry, byte[] Dds, string Sha256);
 internal record ClientTextureChange(string Entry, long Offset, long Bytes, string OriginalSha256, string PatchedSha256);
 internal record ClientTextureReceipt(string BaseSha256, string OutputSha256, long Bytes, IReadOnlyList<ClientTextureChange> Changes);
+internal sealed record ClientTextureLayout(uint Width, uint Height, uint Mips, uint Pitch, uint Flags, uint FourCc, uint Bits,
+    uint Red, uint Green, uint Blue, uint Alpha)
+{
+    public string Format => (Flags & 4) == 0 ? (Red == 0xff ? "rgba8" : "bgra8") : FourCc switch
+    {
+        0x31545844 => "bc1", 0x33545844 => "bc2", 0x35545844 => "bc3", _ => throw new InvalidDataException("Unknown texture format.")
+    };
+}
+internal sealed record ClientTextureTarget(string Entry, string BaseSha256, string TextureSha256, int DecodedBytes,
+    bool Compressed, ClientTextureLayout Layout);
 
 internal static class ClientTextureArchive
 {
@@ -30,8 +40,6 @@ internal static class ClientTextureArchive
 
     sealed record DirectoryEntry(string Name, long Position, long Offset, int Stored, int Size, bool Compressed, uint Crc);
     sealed record Patch(long Offset, byte[] Bytes);
-    sealed record TextureShape(uint Width, uint Height, uint Mips, uint Pitch, uint Flags, uint FourCc, uint Bits,
-        uint Red, uint Green, uint Blue, uint Alpha);
     static void Need(bool condition, string message)
     {
         if (!condition) throw new InvalidDataException(message);
@@ -53,7 +61,7 @@ internal static class ClientTextureArchive
 
     // Require one ordinary two-dimensional legacy DDS, with a complete known
     // mip chain. The original 128-byte header stays intact in the output.
-    static TextureShape Shape(byte[] bytes)
+    static ClientTextureLayout Shape(byte[] bytes)
     {
         Need(bytes.Length is >= DdsHeaderSize and <= TextureLimit && bytes.AsSpan(0, 4).SequenceEqual("DDS "u8)
             && U32(bytes, 4) == 124 && U32(bytes, 76) == 32, "Expected a bounded legacy DDS.");
@@ -149,6 +157,45 @@ internal static class ClientTextureArchive
         return output.ToArray();
     }
 
+    // Verify only the selected original texture's directory entry and CRC. No slots
+    // are extracted to disk or returned to callers. The target name is exact.
+    static (byte[] Original, bool NativeCrc) ReadTarget(Stream source, List<DirectoryEntry> entries, DirectoryEntry entry)
+    {
+        Need(entry.Size is >= DdsHeaderSize and <= TextureLimit && entry.Stored is > 0 and <= TextureLimit + 65536,
+            "Target must be a bounded texture entry.");
+        Need(entry.Compressed || entry.Size == entry.Stored, "Uncompressed entry size mismatch.");
+        Need(!entries.Any(other => !ReferenceEquals(other, entry) && other.Stored > 0 &&
+            other.Offset < entry.Offset + entry.Stored && entry.Offset < other.Offset + other.Stored),
+            "Target aliases or overlaps another archive entry.");
+        byte[] stored = ReadAt(source, entry.Offset, entry.Stored);
+        // Standard CRC32 (synthetic archives) and raw register CRC32 (client).
+        bool standard = Crc(stored) == entry.Crc, native = Crc(stored, native: true) == entry.Crc;
+        Need(standard != native, "Stored texture CRC mode is invalid or ambiguous.");
+        return (entry.Compressed ? Inflate(stored, entry.Size) : stored, native);
+    }
+
+    internal static ClientTextureTarget Inspect(Stream source, string expectedBaseSha, string name)
+    {
+        Need(source.CanRead && source.CanSeek && source.Length is > 0 and <= ArchiveLimit &&
+            ValidSha(expectedBaseSha) && Sha(source) == expectedBaseSha, "Base archive identity or size mismatch.");
+        name = name.Replace('\\', '/');
+        Need(name.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) && Manifest.PathRules.IsSafeRelativePath(name),
+            "Choose an exact existing DDS entry.");
+        var entries = Directory(source);
+        var entry = entries.SingleOrDefault(e => e.Name == name);
+        Need(entry != null, "Texture must already exist with the exact same archive name.");
+        var (original, _) = ReadTarget(source, entries, entry!);
+        var layout = Shape(original);
+        Need(Sha(source) == expectedBaseSha, "Base archive changed during inspection.");
+        return new(name, expectedBaseSha, Sha(original), original.Length, entry!.Compressed, layout);
+    }
+
+    internal static void VerifyLayout(byte[] authored, ClientTextureTarget target)
+    {
+        Need(authored.Length == target.DecodedBytes && Shape(authored) == target.Layout,
+            "Authored texture does not match the reviewed target layout.");
+    }
+
     // Streams must refer to distinct files: source is opened read-only by the
     // caller, output is a newly created empty local artifact. Validation
     // precedes writing. Uncompressed textures keep their existing offsets;
@@ -176,19 +223,8 @@ internal static class ClientTextureArchive
             Need(ValidSha(replacement.Sha256) && Sha(replacement.Dds) == replacement.Sha256, "Replacement hash mismatch.");
             var shape = Shape(replacement.Dds);
             Need(byName.TryGetValue(name, out var entry), "Texture must already exist with the exact same archive name.");
-            Need(entry!.Size == replacement.Dds.Length && entry.Stored is > 0 and <= TextureLimit + 65536,
-                "Target must be a bounded archive entry of identical decoded size.");
-            Need(entry.Compressed || entry.Size == entry.Stored, "Uncompressed entry size mismatch.");
-            Need(!entries.Any(other => !ReferenceEquals(other, entry) && other.Stored > 0 &&
-                other.Offset < entry.Offset + entry.Stored && entry.Offset < other.Offset + other.Stored),
-                "Target aliases or overlaps another archive entry.");
-            byte[] stored = ReadAt(source, entry.Offset, entry.Stored);
-            // Standard CRC32 is used in original-only synthetic archives. Actual
-            // local client archives use the raw CRC32 register (seed zero,
-            // no final inversion) on stored bytes. Accept only a verified mode.
-            bool standard = Crc(stored) == entry.Crc, native = Crc(stored, native: true) == entry.Crc;
-            Need(standard != native, "Stored texture CRC mode is invalid or ambiguous.");
-            byte[] original = entry.Compressed ? Inflate(stored, entry.Size) : stored;
+            Need(entry!.Size == replacement.Dds.Length, "Target must have identical decoded size.");
+            var (original, native) = ReadTarget(source, entries, entry);
             Need(Shape(original) == shape, "Base texture layout mismatch.");
             string prior = Sha(original);
             replacement.Dds.AsSpan(DdsHeaderSize).CopyTo(original.AsSpan(DdsHeaderSize));

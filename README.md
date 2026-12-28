@@ -92,7 +92,7 @@ This source-only verification does not start a server or modify the original gam
 dotnet run --project src/SpiralLoader.Host -c Release -- --check --mod path\to\my-mod --imlight-api 1.2.0
 ```
 
-SpiralLoader managed code mods are server-side. Complete local BYOD texture-modified WAD output is implemented; installing new client scripts, GUI or code is not implemented; see [the authoring guide](docs/mod-authoring.md#what-a-mod-can-do-today-server-side-versus-client-assets).
+SpiralLoader managed code mods are server-side. Complete local BYOD texture-modified WAD output and target-matched original PNG-to-DDS authoring are implemented; installing new client scripts, GUI or code is not implemented; see [the authoring guide](docs/mod-authoring.md#what-a-mod-can-do-today-server-side-versus-client-assets).
 
 ## Verification status
 
