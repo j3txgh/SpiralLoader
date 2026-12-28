@@ -86,6 +86,7 @@ public sealed class MainWindow:Window
     readonly TextBox metadataVersion=new(){Watermark="Version (0.1.0)"};
     readonly TextBox metadataDescription=new(){Watermark="Description",AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MaxHeight=90};
     readonly Expander metadataEditor=new(){Header="Edit pack details",IsExpanded=false};
+    readonly Expander packExport=new(){Header="Portable mod ZIP",IsExpanded=false};
     string? metadataWorkspace,metadataId,metadataHash;
     readonly TextBox wadFile=new(){Watermark="Local WAD file"};
     readonly TextBox wadSearch=new(){Watermark="Search entry names"};
@@ -172,6 +173,11 @@ public sealed class MainWindow:Window
         editFields.Children.Add(metadataName);editFields.Children.Add(metadataVersion);editFields.Children.Add(metadataDescription);
         editFields.Children.Add(Button("Save pack details",SaveMetadata));
         metadataEditor.Content=editFields;packPanel.Children.Add(metadataEditor);
+        var exportFields=new StackPanel{Spacing=7};
+        exportFields.Children.Add(new TextBlock{Text="Creates a local ZIP of your authored original data only. Share only files you are entitled to redistribute.",TextWrapping=TextWrapping.Wrap,FontSize=12});
+        exportFields.Children.Add(Button("Export local mod ZIP",()=>Action("Export local mod ZIP",async()=>PresentResult(await Client.Run("package-authored",resourceId.Text??"")))));
+        exportFields.Children.Add(Button("Verify local mod ZIP",()=>Action("Verify local mod ZIP",async()=>PresentResult(await Client.Run("verify-authored-package",resourceId.Text??"")))));
+        packExport.Content=exportFields;packPanel.Children.Add(packExport);
         packPanel.Children.Add(Heading("Add an original file"));
         packPanel.Children.Add(new TextBlock{Text="Use the pack id above and an original or appropriately licensed data file. Existing resources stay unchanged.",TextWrapping=TextWrapping.Wrap,FontSize=12});
         packPanel.Children.Add(originalFile);
@@ -481,6 +487,13 @@ public sealed class MainWindow:Window
         string secondInput=Path.Combine(path,"headless-second.txt");File.WriteAllText(secondInput,"Second original resource.");
         originalFile.Text=secondInput;originalEntry.Text="second.txt";await ClickHeadless("Add original resource");
         mods.SelectedItem=(mods.ItemsSource as PackageRow[])?.Single(row=>row.Id=="my-resources");
+        packExport.IsExpanded=true;await ClickHeadless("Export local mod ZIP");
+        string portableHash;
+        using(var portable=JsonDocument.Parse(details.Text??"")){
+            if(!File.Exists(portable.RootElement.GetProperty("packagePath").GetString())||!resultHeadline.Text!.Contains("Portable mod ZIP"))throw new IOException("Portable mod ZIP export failed.");
+            portableHash=portable.RootElement.GetProperty("sha256").GetString()!;
+        }
+        await ClickHeadless("Verify local mod ZIP");using(var portable=JsonDocument.Parse(details.Text??""))if(portable.RootElement.GetProperty("sha256").GetString()!=portableHash)throw new IOException("Portable mod ZIP verification failed.");
         await ClickHeadless("Review edits");
         if((mods.ItemsSource as PackageRow[])?.Single(row=>row.Id=="my-resources").Enabled!=false)
             throw new IOException("Changed original pack was not disabled for review.");

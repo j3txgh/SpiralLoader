@@ -31,15 +31,20 @@ static partial class Workbench
         File.WriteAllText(Path.Combine(folder,"HOW-TO.txt"),guide);
         Print(new{created=true,folder,assetsFolder=Path.Combine(folder,"assets"),archive,scope="authoring template only; not added, enabled or installed",next="Add original files to assets, then add the folder to a profile."});return 0;
     }
-    static int AddOriginalResource(string workspace,string id,string source,string entry)
+    static string[] PortableResourceParts(string entry)
     {
-        Require(ID.IsMatch(id),"Choose a workbench-created pack id.");
-        Require(Path.IsPathFullyQualified(source),"Select an absolute path to your original resource file.");
         Require(PathRules.IsSafeRelativePath(entry)&&entry.Length<=1024,"Choose a safe relative resource entry.");
         var parts=PathRules.Normalize(entry).Split('/');
         string[] devices=["CON","PRN","AUX","NUL","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9","LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9"];
         Require(parts.Length<=32&&parts.All(s=>s.Length is >0 and <=255&&s.IndexOfAny(['<','>','"','|','?','*',':'])<0&&
             !s.EndsWith('.')&&!s.EndsWith(' ')&&!s.Any(char.IsControl)&&!devices.Contains(s.Split('.')[0],StringComparer.OrdinalIgnoreCase)),"Invalid or nonportable resource entry.");
+        return parts;
+    }
+    static int AddOriginalResource(string workspace,string id,string source,string entry)
+    {
+        Require(ID.IsMatch(id),"Choose a workbench-created pack id.");
+        Require(Path.IsPathFullyQualified(source),"Select an absolute path to your original resource file.");
+        var parts=PortableResourceParts(entry);
         // Archives and executables are not original resource inputs.
         string[] rejectedExtensions=[".wad",".exe",".dll",".com",".bat",".cmd",".ps1",".msi",".sys",".scr",".lnk"];
         Require(!rejectedExtensions.Contains(Path.GetExtension(source),StringComparer.OrdinalIgnoreCase)&&
