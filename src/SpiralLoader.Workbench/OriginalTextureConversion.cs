@@ -94,7 +94,7 @@ static partial class Workbench
         return(dds,width,height,levels);
     }
 
-    static int ConvertOriginalPng(string workspace,string id,string source,string entry,bool mipmaps)
+    static int ConvertOriginalPng(string workspace,string id,string source,string entry,bool mipmaps,string format="bgra8")
     {
         Require(Path.IsPathFullyQualified(source)&&Path.GetExtension(source).Equals(".png",StringComparison.OrdinalIgnoreCase)&&Path.GetExtension(entry).Equals(".dds",StringComparison.OrdinalIgnoreCase),"Choose a local original PNG and a new DDS entry.");
         AuthoredPackPath(workspace,id);PortableResourceParts(entry);
@@ -104,10 +104,11 @@ static partial class Workbench
             file=new byte[(int)stream.Length];stream.ReadExactly(file);Require(stream.ReadByte()==-1,"PNG source changed.");
         }
         var converted=OriginalPngAsDds(file,mipmaps);
+        if(format!="bgra8")converted.dds=ClientDdsCompression.Encode(converted.dds,converted.width,converted.height,converted.mipLevels,format);
         string temp=Path.Combine(SafeDir(Path.Combine(workspace,"authored")),"original-convert-"+Guid.NewGuid().ToString("N")+".dds");
         try{
             using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){output.Write(converted.dds);output.Flush(true);}
-            return AddOriginalResource(workspace,id,temp,entry,new{format="Uncompressed BGRA8 DDS",converted.width,converted.height,converted.mipLevels,sourceSha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)).ToLowerInvariant()});
+            return AddOriginalResource(workspace,id,temp,entry,new{format=format=="bgra8"?"Uncompressed BGRA8 DDS":format.ToUpperInvariant()+" client DDS",converted.width,converted.height,converted.mipLevels,sourceSha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)).ToLowerInvariant()});
         }finally{
             if(File.Exists(temp))File.Delete(SafeFile(temp));
         }

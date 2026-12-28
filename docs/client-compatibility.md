@@ -122,3 +122,15 @@ via loopback; however the pinned Director's `TcpListenerActor` explicitly
 binds game listeners to all IPv4 interfaces, so setting an advertised
 address alone does not prove an isolated listener. Do not start a test
 instance until network isolation and normal account setup are verified.
+
+To author a replacement from an original local PNG rather than importing an
+already compressed DDS, select the matching BC1/BC2/BC3 format in the Files
+editor or use the CLI:
+
+```powershell
+dotnet SpiralLoader.Workbench.dll <workspace> convert-original-png <pack> <absolute-original.png> <existing-entry.dds> bc3
+```
+
+Add `mipmaps` when the reviewed target has a complete mip chain. Compression
+is lossy, not a claim of equivalent game rendering. The existing matching
+and immutable base checks still apply, and only original art is portable.

@@ -90,6 +90,7 @@ public sealed class MainWindow:Window
     readonly TextBox originalFile=new(){Watermark="Original data file path"};
     readonly TextBox originalEntry=new(){Watermark="Relative entry within archive"};
     readonly CheckBox conversionMipmaps=new(){Content="Generate mip chain"};
+    readonly ComboBox conversionFormat=new(){ItemsSource=new[]{"bgra8","bc1","bc2","bc3"},SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch,PlaceholderText="DDS pixel format"};
     readonly Expander resourceEditor=new(){Header="Replace or restore",IsExpanded=false};
     readonly TextBlock selectedOriginal=new(){Text="List original files and select one to review its current bytes.",TextWrapping=TextWrapping.Wrap,FontSize=12};
     readonly ComboBox backupVersions=new(){HorizontalAlignment=HorizontalAlignment.Stretch,PlaceholderText="Select a verified backup"};
@@ -206,9 +207,12 @@ public sealed class MainWindow:Window
             var result=await Client.Run("add-original-resource",resourceId.Text??"",originalFile.Text??"",originalEntry.Text??"");PresentResult(result);
         })));
 
+        filesPanel.Children.Add(new TextBlock{Text="DDS format (match the local target)"});
+        filesPanel.Children.Add(conversionFormat);
         filesPanel.Children.Add(conversionMipmaps);
         filesPanel.Children.Add(Button("Convert PNG to new DDS",()=>Action("Convert original PNG",async()=>{
             string[] args=["convert-original-png",resourceId.Text??"",originalFile.Text??"",originalEntry.Text??""];if(conversionMipmaps.IsChecked==true)args=[..args,"mipmaps"];
+            if(conversionFormat.SelectedItem is string format)args=[..args,format];
             var result=await Client.Run(args);PresentResult(result);
         })));
         var resourceEditFields=new StackPanel{Spacing=7};
