@@ -141,4 +141,58 @@ public sealed class ClientPcmSoundTests
         Assert.Equal(expected,ReadWave(File.ReadAllBytes(path)));Assert.Equal(wad,File.ReadAllBytes(archive));Assert.Equal(authored,File.ReadAllBytes(wav));
         await Reject("build-client-resources","demo","GameData/Root.wad",archive,Sha(wad),revision);
     }
+
+    static short[] Samples(byte[] wav)
+    {
+        var info=ClientPcmWave.Parse(wav);
+        return Enumerable.Range(0,info.Frames*info.Channels).Select(i=>BinaryPrimitives.ReadInt16LittleEndian(wav.AsSpan(info.DataOffset+i*2))).ToArray();
+    }
+    [Fact]
+    public void FitsOriginalSoundLayoutWithoutBaseSamples()
+    {
+        byte[] original=Wave(frames:4,channels:1,rate:8000,sample:100,ancillary:true);
+        var layout=ClientPcmWave.Parse(Wave(frames:8,channels:2,rate:16000,sample:-2000));
+        byte[] fitted=ClientPcmWave.Fit(original,layout,"exact");
+        Assert.Equal(new short[]{100,100,100,100,101,101,101,101,102,102,102,102,103,103,103,103},Samples(fitted));
+        Assert.Equal(layout.Frames,ClientPcmWave.Parse(fitted).Frames);
+        byte[] stereo=Wave(frames:4,channels:2,rate:16000,sample:200);
+        var mono=ClientPcmWave.Parse(Wave(frames:2,channels:1,rate:8000));
+        Assert.Equal(new short[]{201,205},Samples(ClientPcmWave.Fit(stereo,mono,"exact")));
+        Assert.Equal(Samples(original),Samples(ClientPcmWave.Fit(original,ClientPcmWave.Parse(original),"exact")));
+    }
+    [Fact]
+    public void PaddingAndTrimmingRequireExplicitDirectionAndFadeToSilence()
+    {
+        byte[] original=Wave(frames:4,channels:1,rate:8000,sample:300);
+        var padded=ClientPcmWave.Parse(Wave(frames:6,channels:1,rate:8000));
+        var trimmed=ClientPcmWave.Parse(Wave(frames:2,channels:1,rate:8000));
+        Assert.Throws<InvalidDataException>(()=>ClientPcmWave.Fit(original,padded,"exact"));
+        Assert.Throws<InvalidDataException>(()=>ClientPcmWave.Fit(original,trimmed,"exact"));
+        Assert.Throws<InvalidDataException>(()=>ClientPcmWave.Fit(original,padded,"trim"));
+        Assert.Throws<InvalidDataException>(()=>ClientPcmWave.Fit(original,trimmed,"pad"));
+        Assert.Equal(new short[]{300,200,100,0,0,0},Samples(ClientPcmWave.Fit(original,padded,"pad")));
+        Assert.Equal(new short[]{300,0},Samples(ClientPcmWave.Fit(original,trimmed,"trim")));
+    }
+    [Fact]
+    public async Task ConvertedOriginalEffectMaterializesAtExactTargetFormat()
+    {
+        using var temp=new TempDirectory();string workspace=Path.Combine(temp.Path,"workbench"),archive=Path.Combine(temp.Path,"Root.wad"),wav=Path.Combine(temp.Path,"my-effect.wav");
+        byte[] original=Wave(frames:8,channels:2,rate:16000,ancillary:true),authored=Wave(frames:4,channels:1,rate:8000,sample:120),wad=Wad(original,true);
+        File.WriteAllBytes(archive,wad);File.WriteAllBytes(wav,authored);
+        string tool=typeof(ClientPcmSoundTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a=>a.Key=="WorkbenchPath").Value!;
+        async Task<JsonDocument> Run(params string[] args){var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,..args]);Assert.True(r.ExitCode==0,r.Output);return JsonDocument.Parse(r.Output);}
+        async Task Reject(params string[] args){var r=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,..args]);Assert.NotEqual(0,r.ExitCode);}
+        using var init=await Run("init");using var pack=await Run("create-resource","sound-pack","GameData/Root.wad");
+        await Reject("convert-client-wav","sound-pack",wav,archive,new string('0',64),Entry);
+        using var converted=await Run("convert-client-wav","sound-pack",wav,archive,Sha(wad),Entry);
+        byte[] candidate=File.ReadAllBytes(converted.RootElement.GetProperty("resourcePath").GetString()!);
+        Assert.Equal(new short[]{120,120,120,120,121,121,121,121,122,122,122,122,123,123,123,123},Samples(candidate));
+        using var profile=await Run("create","demo");using var attach=await Run("add-authored","demo","sound-pack");using var enable=await Run("enable","demo","sound-pack");
+        using var stage=await Run("stage","demo");string revision=stage.RootElement.GetProperty("revision").GetString()!;
+        using var pin=await Run("record-wad-reference","demo","GameData/Root.wad",archive,revision);
+        using var built=await Run("build-client-resources","demo","GameData/Root.wad",archive,Sha(wad),revision);
+        var actual=ReadWave(File.ReadAllBytes(built.RootElement.GetProperty("archivePath").GetString()!));
+        byte[] expected=original.ToArray();candidate.AsSpan(44).CopyTo(expected.AsSpan(ClientPcmWave.Parse(original).DataOffset));
+        Assert.Equal(expected,actual);Assert.Equal(wad,File.ReadAllBytes(archive));Assert.Equal(authored,File.ReadAllBytes(wav));
+    }
 }

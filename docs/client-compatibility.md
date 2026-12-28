@@ -266,3 +266,24 @@ and patches the existing locale file once. The legacy aggregate
 `Spells.lang.patch.json` and individual records cannot mix for the same base
 entry. Missing original IDs and malformed or conflicting contributions fail
 before publication. No new game IDs or native gameplay capability are implied.
+
+### Fit an original sound effect to a client WAV target
+
+For an original local PCM16 WAV sound effect with a different channel count or
+sample rate, use the target-aware authoring command:
+
+```text
+dotnet SpiralLoader.Workbench.dll <workspace> convert-client-wav <pack-id> <absolute-original.wav> <absolute-local-base.wad> <base-sha256> <Sound/Existing.wav> [exact|pad|trim]
+```
+
+The command independently validates the explicitly selected base archive and
+existing target, uses only its layout metadata, and converts the supplied
+original PCM16 samples to the target sample rate and channel count. It uses
+rational area averaging for downsampling and linear interpolation for
+upsampling; mono is duplicated to stereo, stereo downmixed by averaging.
+`exact` (default) rejects a duration mismatch. `pad` permits only a shorter
+source, adding silence, and `trim` permits only a longer source, cutting it
+at the target duration. Both explicit duration adjustments use a short tail
+fade. The original remains unchanged. Review the generated resource, stage
+the profile, record the WAD reference, and build the pack normally. No base
+sample extraction, music generation, playback or installation is performed.

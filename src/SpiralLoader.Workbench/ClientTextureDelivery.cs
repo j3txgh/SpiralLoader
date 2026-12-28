@@ -105,6 +105,30 @@ static partial class Workbench
         finally{if(File.Exists(temp))File.Delete(SafeFile(temp));}
     }
 
+    static int ConvertClientWav(string workspace,string id,string originalWav,string archive,string baseSha,string entry,string mode)
+    {
+        var manifest=Manifest(AuthoredPackPath(workspace,id));
+        Require(Path.IsPathFullyQualified(archive)&&Path.GetFileName(archive).Equals(Path.GetFileName(PathRules.Normalize(manifest.Assets[0].Target)),StringComparison.OrdinalIgnoreCase),
+            "The explicitly selected local WAD must match the authored pack target.");
+        PortableResourceParts(entry);
+        Require(Path.IsPathFullyQualified(originalWav)&&Path.GetExtension(originalWav).Equals(".wav",StringComparison.OrdinalIgnoreCase),
+            "Choose an absolute path to an original PCM WAV sound effect.");
+        using var local=File.OpenRead(SafeFile(archive));
+        var target=ClientTextureArchive.InspectSound(local,baseSha,PathRules.Normalize(entry));
+        using var input=File.OpenRead(SafeFile(originalWav));
+        Require(input.Length is >=44 and <=16*1024*1024,"Original PCM WAV exceeds bounds.");
+        byte[] bytes=new byte[(int)input.Length];input.ReadExactly(bytes);Require(input.ReadByte()==-1,"Original WAV changed during read.");
+        byte[] output=ClientPcmWave.Fit(bytes,target.Layout,mode);
+        string temp=Path.Combine(SafeDir(Path.Combine(workspace,"authored")),"original-wave-"+Guid.NewGuid().ToString("N")+".wav");
+        try
+        {
+            using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){file.Write(output);file.Flush(true);}
+            return AddOriginalResource(workspace,id,temp,entry,new{format="PCM16",target.Layout.Channels,target.Layout.SampleRate,target.Layout.Frames,mode,
+                originalSha256=Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(),target.BaseSha256,target.SoundSha256});
+        }
+        finally{if(File.Exists(temp))File.Delete(SafeFile(temp));}
+    }
+
     static int InspectClientSound(string archive,string baseSha,string entry)
     {
         Require(Path.IsPathFullyQualified(archive)&&Path.GetExtension(archive).Equals(".wad",StringComparison.OrdinalIgnoreCase),"Choose an absolute local BYOD WAD.");
