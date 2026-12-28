@@ -26,7 +26,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if(args.Contains("--headless-check")||args.Contains("--headless-workflow")||args.Contains("--headless-client-delivery")) {
+        if(args.Contains("--headless-check")||args.Contains("--headless-workflow")||args.Contains("--headless-client-delivery")||args.Contains("--headless-client-author")) {
             AppBuilder.Configure<WorkbenchApp>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing=false }).SetupWithoutStarting();
             var window=new MainWindow { Width=args.Contains("--wide")?1050:760, Height=args.Contains("--wide")?730:540 };
             window.Show(); window.Measure(new Size(window.Width,window.Height)); window.Arrange(new Rect(0,0,window.Width,window.Height));
@@ -54,6 +54,16 @@ internal static class Program
                 var until=DateTime.UtcNow.AddMinutes(3);
                 while(!demo.IsCompleted&&DateTime.UtcNow<until){Dispatcher.UIThread.RunJobs();Thread.Sleep(10);}
                 if(!demo.IsCompleted)throw new IOException("Headless client delivery timed out.");
+                demo.GetAwaiter().GetResult();
+            }
+            int author=Array.IndexOf(args,"--headless-client-author");
+            if(author>=0)
+            {
+                if(author+6>=args.Length)throw new ArgumentException("Headless authoring requires workspace, local WAD, PNG, WAV, locale and POI original sources.");
+                var demo=window.RunHeadlessClientAuthor(args[author+1],args[author+2],args[author+3],args[author+4],args[author+5],args[author+6]);
+                var until=DateTime.UtcNow.AddMinutes(3);
+                while(!demo.IsCompleted&&DateTime.UtcNow<until){Dispatcher.UIThread.RunJobs();Thread.Sleep(10);}
+                if(!demo.IsCompleted)throw new IOException("Headless client authoring timed out.");
                 demo.GetAwaiter().GetResult();
             }
             int task=Array.IndexOf(args,"--task");
@@ -122,6 +132,13 @@ public sealed class MainWindow:Window
     (string target,string entry)[] knownEntries=[];
     string? wadTargetWorkspace,wadTargetProfile,wadTargetRevision;
     int? wadNext; string? previousWad,previousSearch;
+    readonly TextBox authorBasePath=new(){Watermark="Local WAD containing selected entry"};
+    readonly TextBox authorContribution=new(){Watermark="Authored contribution path to pin"};
+    readonly TextBlock authorTargetSummary=new(){Text="Inspect an exact local target first.",TextWrapping=TextWrapping.Wrap,FontSize=12};
+    readonly ComboBox authorSoundFit=new(){ItemsSource=new[]{"exact","pad","trim"},SelectedIndex=0,PlaceholderText="Sound duration fit",HorizontalAlignment=HorizontalAlignment.Stretch};
+    sealed record AuthorTargetReview(string Workspace,string Pack,string BasePath,string Entry,string BaseSha,string Kind,int? Next);
+    AuthorTargetReview? authorTargetReview;
+    Button? authorNextButton,authorBuildButton,authorPinButton;
     readonly TextBlock clientBindingSummary=new(){Text="Load staged archive targets first.",TextWrapping=TextWrapping.Wrap,FontSize=12};
     readonly TextBox clientBasePath=new(){Watermark="Explicit local base WAD"};
     readonly TextBox clientReceipt=new(){Watermark="Completed pack receipt SHA-256"};
@@ -232,6 +249,27 @@ public sealed class MainWindow:Window
             if(conversionFormat.SelectedItem is string format)args=[..args,format];
             var result=await Client.Run(args);PresentResult(result);
         })));
+        var targetFields=new StackPanel{Spacing=7};
+        targetFields.Children.Add(new TextBlock{Text="The original file and entry fields above are used for the selected pack. Inspect its exact existing local WAD entry, then author matching original data. No base pixels, sound samples or text are exported.",TextWrapping=TextWrapping.Wrap,FontSize=12});
+        AutomationProperties.SetName(authorBasePath,"Original client archive for authoring");
+        AutomationProperties.SetName(authorContribution,"Original contribution to pin");
+        AutomationProperties.SetName(authorSoundFit,"Original sound duration fit");
+        targetFields.Children.Add(authorBasePath);
+        targetFields.Children.Add(Button("Browse authoring base",BrowseAuthorBase));
+        targetFields.Children.Add(Button("Inspect client target",()=>InspectAuthorTarget(false)));
+        authorNextButton=Button("Next client target records",()=>InspectAuthorTarget(true));targetFields.Children.Add(authorNextButton);
+        targetFields.Children.Add(authorTargetSummary);
+        targetFields.Children.Add(new TextBlock{Text="Sound duration (exact by default)",TextWrapping=TextWrapping.Wrap,FontSize=12});
+        targetFields.Children.Add(authorSoundFit);
+        authorBuildButton=Button("Author matching client resource",AuthorMatchingResource);targetFields.Children.Add(authorBuildButton);
+        targetFields.Children.Add(authorContribution);
+        authorPinButton=Button("Pin reviewed original entry",PinAuthorContribution);targetFields.Children.Add(authorPinButton);
+        filesPanel.Children.Add(new Expander{Header="Existing client target authoring",IsExpanded=false,Content=targetFields});
+        var geometryFields=new StackPanel{Spacing=7};
+        geometryFields.Children.Add(new TextBlock{Text="Use original JSON and a new relative entry above. These create original-only custom-area assets, never replace an existing game collision or quest file.",TextWrapping=TextWrapping.Wrap,FontSize=12});
+        geometryFields.Children.Add(Button("Build original BCD geometry",()=>BuildOriginalAreaAsset("build-original-bcd")));
+        geometryFields.Children.Add(Button("Build original POI markers",()=>BuildOriginalAreaAsset("build-original-poi")));
+        filesPanel.Children.Add(new Expander{Header="Original area assets",IsExpanded=false,Content=geometryFields});
         var resourceEditFields=new StackPanel{Spacing=7};
         resourceEditFields.Children.Add(Button("Select listed original",SelectOriginalForEdit));
         resourceEditFields.Children.Add(selectedOriginal);
@@ -337,6 +375,12 @@ public sealed class MainWindow:Window
         clientBasePath.PropertyChanged+=(_,e)=>{if(e.Property==TextBox.TextProperty&&!showingClientBase)InvalidateEditedClientBase();};
         clientReceipt.PropertyChanged+=(_,e)=>{if(e.Property==TextBox.TextProperty)RefreshClientDeliveryState();};
         RefreshClientDeliveryState();
+        workspace.PropertyChanged+=(_,e)=>{if(e.Property==TextBox.TextProperty)InvalidateAuthorReview();};
+        resourceId.PropertyChanged+=(_,e)=>{if(e.Property==TextBox.TextProperty)InvalidateAuthorReview();};
+        originalEntry.PropertyChanged+=(_,e)=>{if(e.Property==TextBox.TextProperty)InvalidateAuthorReview();};
+        authorBasePath.PropertyChanged+=(_,e)=>{if(e.Property==TextBox.TextProperty)InvalidateAuthorReview();};
+        authorContribution.PropertyChanged+=(_,e)=>{if(e.Property==TextBox.TextProperty)RefreshAuthorReviewState();};
+        RefreshAuthorReviewState();
         stagedEntryFilter.TextChanged+=(_,_)=>RefreshStagedEntries();
         authoredPacks.SelectionChanged+=(_,_)=>{if(authoredPacks.SelectedItem is string id)resourceId.Text=id;};
         profiles.SelectionChanged+=(_,_)=>ClearWadTargets();
@@ -350,12 +394,12 @@ public sealed class MainWindow:Window
         button.Click+=async (_,_)=>await execute();actions.Add(button);return button;
     }
     async Task Action(string label,Func<Task> execute) {
-        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;conversionMipmaps.IsEnabled=false;authoredPacks.IsEnabled=false;metadataName.IsEnabled=false;metadataVersion.IsEnabled=false;metadataDescription.IsEnabled=false;portableZip.IsEnabled=false;backupVersions.IsEnabled=false;stagedEntries.IsEnabled=false;stagedEntryFilter.IsEnabled=false;clientReceipt.IsEnabled=false;clientBasePath.IsEnabled=false;
+        if(busy)return;busy=true;foreach(var b in actions)b.IsEnabled=false; workspace.IsEnabled=false;profiles.IsEnabled=false;profileName.IsEnabled=false;mods.IsEnabled=false;resourceId.IsEnabled=false;archiveTarget.IsEnabled=false;wadFile.IsEnabled=false;wadSearch.IsEnabled=false;stagedWadTargets.IsEnabled=false;originalFile.IsEnabled=false;originalEntry.IsEnabled=false;conversionMipmaps.IsEnabled=false;authoredPacks.IsEnabled=false;metadataName.IsEnabled=false;metadataVersion.IsEnabled=false;metadataDescription.IsEnabled=false;portableZip.IsEnabled=false;backupVersions.IsEnabled=false;stagedEntries.IsEnabled=false;stagedEntryFilter.IsEnabled=false;clientReceipt.IsEnabled=false;clientBasePath.IsEnabled=false;authorBasePath.IsEnabled=false;authorSoundFit.IsEnabled=false;authorContribution.IsEnabled=false;
         status.Text=label+"…";
         try{await execute();status.Text=label+" complete.";}
         catch(WorkbenchCommandException e) when(e.Result is JsonElement result) {status.Text=label+" failed. "+e.Message;PresentResult(result);}
         catch(Exception e){ClearTexturePreview();latestResult=null;status.Text=label+" failed. "+e.Message;details.Text=e.Message;resultHeadline.Text="Action could not complete.";resultRows.ItemsSource=Array.Empty<string>();rawResult.IsExpanded=true;}
-        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;conversionMipmaps.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;portableZip.IsEnabled=true;backupVersions.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;clientReceipt.IsEnabled=true;clientBasePath.IsEnabled=true;RefreshClientDeliveryState();}
+        finally{busy=false;foreach(var b in actions)b.IsEnabled=true;workspace.IsEnabled=true;profiles.IsEnabled=true;profileName.IsEnabled=true;mods.IsEnabled=true;resourceId.IsEnabled=true;archiveTarget.IsEnabled=true;wadFile.IsEnabled=true;wadSearch.IsEnabled=true;stagedWadTargets.IsEnabled=true;originalFile.IsEnabled=true;originalEntry.IsEnabled=true;conversionMipmaps.IsEnabled=true;authoredPacks.IsEnabled=true;metadataName.IsEnabled=true;metadataVersion.IsEnabled=true;metadataDescription.IsEnabled=true;portableZip.IsEnabled=true;backupVersions.IsEnabled=true;stagedEntries.IsEnabled=true;stagedEntryFilter.IsEnabled=true;clientReceipt.IsEnabled=true;clientBasePath.IsEnabled=true;authorBasePath.IsEnabled=true;authorSoundFit.IsEnabled=true;authorContribution.IsEnabled=true;RefreshClientDeliveryState();RefreshAuthorReviewState();}
     }
     void PresentResult(JsonElement result) {
         ClearTexturePreview();latestResult=result.Clone();details.Text=result.ToString();var view=ResultPresentation.From(result);resultHeadline.Text=view.Headline+(view.Rows.Length>500?" First 500 rows shown; full data in technical details.":"");resultRows.ItemsSource=view.Rows.Take(500).ToArray();rawResult.IsExpanded=false;
@@ -555,6 +599,74 @@ public sealed class MainWindow:Window
         var result=await Client.Run(verify?"verify-wad-reference":"record-wad-reference",profile,target,wadFile.Text??"",wadTargetRevision);
         PresentResult(result);
     });
+    async Task BrowseAuthorBase()
+    {
+        var chosen=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Choose local archive for target authoring",AllowMultiple=false,FileTypeFilter=[new FilePickerFileType("WAD archive"){Patterns=["*.wad"]}]});
+        if(chosen.Count==1&&chosen[0].TryGetLocalPath() is string path)authorBasePath.Text=path;
+    }
+    bool AuthorReviewCurrent()=>authorTargetReview is { } r&&r.Workspace==workspace.Text&&r.Pack==resourceId.Text&&r.BasePath==authorBasePath.Text&&r.Entry==originalEntry.Text;
+    void InvalidateAuthorReview(){if(!AuthorReviewCurrent()){authorTargetReview=null;authorContribution.Text="";}RefreshAuthorReviewState();}
+    static string ContributionTarget(string entry)
+    {
+        entry=entry.Replace('\\','/');
+        foreach(string suffix in new[]{".lang.patches/",".poi.patches/"})
+        {
+            int at=entry.IndexOf(suffix,StringComparison.Ordinal);if(at>=0)return entry[..(at+suffix.IndexOf(".patches",StringComparison.Ordinal))];
+        }
+        return entry.EndsWith(".lang.patch.json",StringComparison.Ordinal)||entry.EndsWith(".poi.patch.json",StringComparison.Ordinal)?entry[..^".patch.json".Length]:entry;
+    }
+    void RefreshAuthorReviewState()
+    {
+        bool ready=AuthorReviewCurrent();
+        authorTargetSummary.Text=ready?$"Reviewed {authorTargetReview!.Kind} target. Base SHA-256: {authorTargetReview.BaseSha[..12]}…":"Inspect an exact local target first.";
+        if(authorNextButton!=null)authorNextButton.IsEnabled=!busy&&ready&&authorTargetReview!.Next!=null;
+        if(authorBuildButton!=null)authorBuildButton.IsEnabled=!busy&&ready;
+        if(authorPinButton!=null)authorPinButton.IsEnabled=!busy&&ready&&!string.IsNullOrWhiteSpace(authorContribution.Text)&&ContributionTarget(authorContribution.Text!)==authorTargetReview!.Entry.Replace('\\','/');
+    }
+    Task InspectAuthorTarget(bool next)=>Action("Inspect client target",async()=>{
+        string pack=resourceId.Text??"",entry=originalEntry.Text??"",path=authorBasePath.Text??"";
+        var old=authorTargetReview;
+        if(next&&(!AuthorReviewCurrent()||old!.Next==null))throw new InvalidOperationException("Inspect the exact target before paging.");
+        authorTargetReview=null;
+        var manifest=await Client.Run("read-authored",pack);
+        if(!Path.GetFileName(path).Equals(Path.GetFileName(manifest.GetProperty("target").GetString()),StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Local WAD filename must match the selected original pack target.");
+        string sha=next?old!.BaseSha:await HashLocalWad(path);
+        string kind=Path.GetExtension(entry).ToLowerInvariant() switch{".dds"=>"texture",".wav"=>"sound",".lang"=>"locale",".poi"=>"poi",_=>throw new InvalidOperationException("Choose an existing DDS, WAV, English locale, or POI entry.")};
+        string[] args=["inspect-client-"+kind,path,sha,entry];
+        if(next)
+        {
+            string offset=old!.Next!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            args=kind=="locale"?[..args,"",offset]:[..args,offset];
+        }
+        var result=await Client.Run(args);var target=result.GetProperty("target");
+        int? cursor=target.TryGetProperty("NextOffset",out var value)&&value.ValueKind==JsonValueKind.Number?value.GetInt32():null;
+        if(target.GetProperty("BaseSha256").GetString()!=sha)throw new IOException("Target review did not match the exact local archive.");
+        authorTargetReview=new(workspace.Text??"",pack,path,entry,sha,kind,cursor);
+        PresentResult(result);
+    });
+    Task AuthorMatchingResource()=>Action("Author matching client resource",async()=>{
+        if(!AuthorReviewCurrent())throw new InvalidOperationException("Inspect the exact existing client target first.");
+        var review=authorTargetReview!;
+        string file=originalFile.Text??"";
+        if(await HashLocalWad(review.BasePath)!=review.BaseSha){authorTargetReview=null;throw new IOException("Local WAD changed; inspect target again.");}
+        var result=review.Kind switch{
+            "texture"=>await Client.Run("convert-client-png",review.Pack,file,review.BasePath,review.BaseSha,review.Entry),
+            "sound"=>await Client.Run("convert-client-wav",review.Pack,file,review.BasePath,review.BaseSha,review.Entry,authorSoundFit.SelectedItem as string??"exact"),
+            "locale"=>await Client.Run("add-client-locale-record",review.Pack,file,review.Entry),
+            "poi"=>await Client.Run("add-client-poi-marker",review.Pack,file,review.Entry),
+            _=>throw new InvalidOperationException("Unsupported target kind.")};
+        authorContribution.Text=result.GetProperty("entry").GetString();
+        PresentResult(result);
+    });
+    Task PinAuthorContribution()=>Action("Pin reviewed original entry",async()=>{
+        if(!AuthorReviewCurrent()||ContributionTarget(authorContribution.Text??"")!=authorTargetReview!.Entry.Replace('\\','/'))
+            throw new InvalidOperationException("Inspect the same base entry and choose its authored contribution first.");
+        var review=authorTargetReview!;
+        var result=await Client.Run("pin-client-resource",review.Pack,review.BasePath,review.BaseSha,authorContribution.Text??"");
+        PresentResult(result);
+    });
+    Task BuildOriginalAreaAsset(string command)=>Action("Build original area asset",async()=>PresentResult(await Client.Run(command,resourceId.Text??"",originalFile.Text??"",originalEntry.Text??"")));
     async Task BrowseClientBase()
     {
         var chosen=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Choose local base for selected WAD",AllowMultiple=false,FileTypeFilter=[new FilePickerFileType("WAD archive"){Patterns=["*.wad"]}]});
@@ -904,6 +1016,44 @@ public sealed class MainWindow:Window
         if(checkClientButton?.IsEnabled==true||buildClientButton?.IsEnabled==true||verifyClientButton?.IsEnabled==true)
             throw new IOException("Stage change did not invalidate reviewed pack actions.");
         Console.WriteLine("Workbench desktop client pack review, preflight, bound build and verification passed headlessly.");
+    }
+
+    internal async Task RunHeadlessClientAuthor(string path,string archive,string png,string wav,string locale,string poi)
+    {
+        workspace.Text=path;await ClickHeadless("Initialize");
+        resourceId.Text="client-authored";archiveTarget.Text="GameData/Root.wad";await ClickHeadless("Create pack folder");
+        authorBasePath.Text=archive;
+        foreach(var (entry,file,headline) in new[]{
+            ("Gui/Original.dds",png,"Converted original PNG"),
+            ("Sound/Original.wav",wav,"Converted original sound"),
+            ("Locale/English/Fixture.lang",locale,"Original locale record"),
+            ("Maps/Fixture.poi",poi,"Original POI marker")})
+        {
+            originalEntry.Text=entry;originalFile.Text=file;
+            if(authorBuildButton?.IsEnabled==true||authorTargetReview!=null)throw new IOException("Stale client target review remained enabled.");
+            await ClickHeadless("Inspect client target");
+            if(authorBuildButton?.IsEnabled!=true||!AuthorReviewCurrent())throw new IOException("Client target review did not enable matching authoring.");
+            await ClickHeadless("Author matching client resource");
+            if(!resultHeadline.Text!.Contains(headline)||authorPinButton?.IsEnabled!=true)throw new IOException("Client authoring result or pin prerequisite missing.");
+            await ClickHeadless("Pin reviewed original entry");
+            if(!resultHeadline.Text!.Contains("compatibility pin recorded"))throw new IOException("Client original pin result not shown.");
+        }
+        profileName.Text="author-demo";await ClickHeadless("Create profile");await ClickHeadless("Add pack to profile");
+        mods.SelectedItem=(mods.ItemsSource as PackageRow[])?.Single(r=>r.Id=="client-authored");
+        await ClickHeadless("Enable");await ClickHeadless("Stage copy");await ClickHeadless("Load staged archive targets");
+        clientBasePath.Text=archive;await ClickHeadless("Review selected client base");await ClickHeadless("Check complete client pack");
+        await ClickHeadless("Build reviewed client pack");await ClickHeadless("Verify completed client pack");
+        // Separate original-only map pack: it must not enter the existing client replacement profile.
+        resourceId.Text="original-area";archiveTarget.Text="GameData/OriginalArea.wad";await ClickHeadless("Create pack folder");
+        string originalBcd=Path.Combine(path,"original-bcd.json");
+        File.WriteAllText(originalBcd,"{\"schema\":1,\"shapes\":[{\"name\":\"floor\",\"kind\":\"box\",\"material\":\"OriginalStone\",\"position\":[0,0,0],\"categoryFlags\":1,\"collisionFlags\":3,\"size\":[1,1,1]}]}");
+        originalFile.Text=originalBcd;originalEntry.Text="Maps/OriginalArea.bcd";await ClickHeadless("Build original BCD geometry");
+        if(!resultHeadline.Text!.Contains("BCD static geometry"))throw new IOException("Original BCD result missing.");
+        string originalPoi=Path.Combine(path,"original-poi.json");
+        File.WriteAllText(originalPoi,"{\"schema\":1,\"zones\":[\"Original Area\"],\"markers\":[{\"id\":\"1\",\"zone\":0,\"templateId\":\"2\",\"position\":[1,2,3]}]}");
+        originalFile.Text=originalPoi;originalEntry.Text="Maps/OriginalArea.poi";await ClickHeadless("Build original POI markers");
+        if(!resultHeadline.Text!.Contains("POI zone markers"))throw new IOException("Original POI result missing.");
+        Console.WriteLine("Workbench desktop target-aware original client authoring, pins, complete delivery and original area assets passed headlessly.");
     }
 
     Task AddFolderPath(string profile,string path)=>Action("Add package",async()=>{

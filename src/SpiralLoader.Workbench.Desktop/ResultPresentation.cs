@@ -32,6 +32,36 @@ internal sealed record ResultPresentation(string Headline,string[] Rows)
             var rows=errors.Select(e=>e.ToString()).Concat(enabled.Select(e=>$"Enabled: {Text(e,"Id")} | {Text(e,"Version")}")).ToArray();
             return new(Text(result,"valid")=="True"?$"Plan valid: {enabled.Length} enabled packages.":$"Plan blocked: {errors.Length} validation issues.",rows);
         }
+        if(result.ValueKind==JsonValueKind.Object&&result.TryGetProperty("target",out var target)&&target.ValueKind==JsonValueKind.Object&&Has(target,"BaseSha256"))
+        {
+            var rows=new List<string>{"Entry: "+Text(target,"Entry"),"Base SHA-256: "+Text(target,"BaseSha256")};
+            string headline="Local client target metadata reviewed.";
+            if(target.TryGetProperty("Layout",out var layout)&&Has(layout,"Frames"))
+            {
+                headline=$"Local PCM target: {Text(layout,"SampleRate")} Hz, {Text(layout,"Channels")} channel(s), {Text(layout,"Frames")} frames.";
+                rows.Add("Original entry SHA-256: "+Text(target,"SoundSha256"));
+            }
+            else if(target.TryGetProperty("Layout",out layout))
+            {
+                headline=$"Local DDS target: {Text(layout,"Width")} x {Text(layout,"Height")}, {Text(layout,"Mips")} mip levels, {Text(layout,"Format")}.";
+                rows.Add("Original entry SHA-256: "+Text(target,"TextureSha256"));
+            }
+            else if(Has(target,"Ids"))
+            {
+                headline=$"Local locale target: {Text(target,"EntryCount")} existing records.";
+                rows.Add("Original entry SHA-256: "+Text(target,"LocaleSha256"));
+                rows.AddRange(Array(target,"Ids").Select(x=>"Record ID: "+x.GetString()));
+            }
+            else if(Has(target,"Markers"))
+            {
+                headline=$"Local POI target: {Text(target,"Goals")} existing marker IDs.";
+                rows.Add("Original entry SHA-256: "+Text(target,"PoiSha256"));
+                rows.AddRange(Array(target,"Markers").Select(x=>$"Marker ID: {Text(x,"Id")} | zone {Text(x,"ZoneId")}"));
+            }
+            return new(headline,rows.ToArray());
+        }
+        if(Has(result,"pinned"))return new("Original entry compatibility pin recorded.",[
+            "Contribution: "+Text(result,"contribution"),"Original entry SHA-256: "+Text(result,"originalSha256"),"Review edited package before staging."]);
         if(Has(result,"reviewedClientBase"))return new("Selected local client base reviewed.",[
             "Target: "+Text(result,"target"),Text(result,"localPath"),"Base SHA-256: "+Text(result,"baseSha256"),
             "Complete pack preflight is still required."]);
@@ -91,7 +121,16 @@ internal sealed record ResultPresentation(string Headline,string[] Rows)
         }
         if(Has(result,"versions"))return new($"{Array(result,"versions").Length} verified resource backups.",Array(result,"versions").Select(e=>Text(e,"sha256")+" | "+Text(e,"bytes")+" bytes").ToArray());
         if(Has(result,"replaced"))return new(Text(result,"restored")=="True"?"Original resource restored from verified backup.":"Original resource replaced; previous bytes backed up.",["Entry: "+Text(result,"entry"),"Previous SHA-256: "+Text(result,"previousSha256"),"Current SHA-256: "+Text(result,"sha256"),"Review edits before staging; existing stages unchanged."]);
-        if(Has(result,"conversion")&&result.GetProperty("conversion").ValueKind==JsonValueKind.Object){var converted=result.GetProperty("conversion");return new($"Converted original PNG to DDS ({Text(converted,"width")} x {Text(converted,"height")}; {Text(converted,"mipLevels")} mips).",["Entry: "+Text(result,"entry"),"SHA-256: "+Text(result,"sha256"),"Original source PNG unchanged. Review edits before staging."]);}
+        if(Has(result,"conversion")&&result.GetProperty("conversion").ValueKind==JsonValueKind.Object)
+        {
+            var converted=result.GetProperty("conversion");string headline;
+            if(Has(converted,"width"))headline=$"Converted original PNG to DDS ({Text(converted,"width")} x {Text(converted,"height")}; {Text(converted,"mipLevels")} mips).";
+            else if(Text(converted,"format")=="PCM16")headline=$"Converted original sound effect ({Text(converted,"SampleRate")} Hz; {Text(converted,"Frames")} frames).";
+            else if(Has(converted,"localeTarget"))headline="Original locale record authored.";
+            else if(Has(converted,"poiTarget"))headline="Original POI marker authored.";
+            else headline="Built "+Text(converted,"format","original resource")+".";
+            return new(headline,["Entry: "+Text(result,"entry"),"SHA-256: "+Text(result,"sha256"),"Original input unchanged. Review edits before staging."]);
+        }
         if(Has(result,"resourcePath"))return new("Original resource added. Review edits before staging the changed pack.",["Entry: "+Text(result,"entry"),Text(result,"resourcePath"),"SHA-256: "+Text(result,"sha256"),"Existing stages and profiles are unchanged."]);
         if(Has(result,"assetsFolder"))return new("Resource pack created. Add your own files, then add and enable the package.",[Text(result,"folder"),"Assets: "+Text(result,"assetsFolder"),"Target: "+Text(result,"archive")]);
         if(Has(result,"modsDirectory")){

@@ -463,3 +463,15 @@ checks the actual receipt and output files; the receipt hash can also be
 pasted after returning to an existing stage. Profile, source selection and
 stage changes invalidate stale build review. The pack is still local staged
 output only, not an installer or native game session.
+
+For target-aware authoring in the desktop, select an authored pack and your
+original file under **Files**, enter the exact existing resource path and
+open **Existing client target authoring**. Browse its local base WAD and
+inspect the target. The result shows DDS layout, PCM dimensions, locale IDs,
+or POI marker IDs; record lists support paging. The **Author matching client
+resource** action invokes the corresponding vetted texture/sound converter
+or single-record author command, and **Pin reviewed original entry** records
+the original entry identity for the generated contribution. Changing pack,
+target or base path invalidates review. **Original area assets** exposes
+original-only BCD and POI authoring from local JSON separately. Finish by
+reviewing, staging, and checking the complete pack as described above.
