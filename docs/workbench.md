@@ -1,0 +1,36 @@
+# SpiralLoader Workbench
+
+The workbench is a local, data-only tool for mod authors and players preparing an isolated private-server profile. It uses the same public manifest parser and semantic version/range types as the loader. It does not execute packages, start or modify a server, launch the original gameplay client, or distribute game files.
+
+## First profile
+
+Build the solution or run:
+
+```powershell
+dotnet build src/SpiralLoader.Workbench -c Release
+$wb = Resolve-Path src/SpiralLoader.Workbench/bin/Release/net10.0/SpiralLoader.Workbench.dll
+$work = Join-Path $PWD "artifacts/my-workbench"
+New-Item -ItemType Directory -Force (Split-Path $work) | Out-Null
+dotnet $wb $work init
+dotnet $wb $work create first-mod
+dotnet $wb $work discover "<directory containing mod folders>"
+dotnet $wb $work add first-mod "<reviewed mod output folder>"
+dotnet $wb $work enable first-mod standalone-mod
+dotnet $wb $work plan first-mod
+dotnet $wb $work stage first-mod
+dotnet $wb $work stage-status first-mod
+dotnet $wb $work disable first-mod standalone-mod
+dotnet $wb $work stage first-mod
+dotnet $wb $work stage-rollback first-mod
+dotnet $wb $work rollback first-mod
+```
+
+The commands report structured JSON suitable for a future UI or automation. `add` records a read-only package path and digest, initially disabled. `enable` and `disable` validate required dependencies and incompatibilities and change only the local profile. `rollback` restores the previous profile metadata. Stage history is separate: `stage` makes a new verified local copy, `stage-status` verifies the selected copy, and `stage-rollback` selects an intact previous revision. Empty stages contain no mods. Staging has an approximately 512 MiB retained-content cap; it never deletes old revisions automatically. Reparse-point paths are rejected.
+
+The preflight understands hard declared dependencies, built-in loader/runtime versions and incompatibilities, but is not a substitute for real loader validation, including soft ordering, optional dependencies, asset conflicts, assembly ABI, and target-specific compatibility. Build-specific target pins are blocked until target identity is actually verified. A changed package invalidates its plan or staged receipt. Local receipts are not signatures or protection from a party that can edit every workspace file.
+
+For **reviewed first-party** mods only, the existing headless host can be pointed at the returned isolated `modsDirectory`. Its `--check` executes mod code with host privileges; do not treat it as a sandbox or static analyzer. Workbench does not invoke it automatically. An empty plan's arguments mean do not run the host with default mod directories.
+
+## Scope
+
+This is an initial client-facing development workbench for the existing private-server ecosystem, not a replacement game client or a native client plugin API. Native WGC extension interfaces and connected gameplay remain unverified. BYOD; never connect to official game services; keep original installations unchanged. The original server mod loader and API remain separate build projects.

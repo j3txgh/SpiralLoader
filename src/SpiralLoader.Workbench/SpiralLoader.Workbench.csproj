@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>SpiralLoader.Workbench</AssemblyName>
+    <RootNamespace>SpiralLoader.Workbench</RootNamespace>
+    <Description>Local-only mod profile and staged package management.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SpiralLoader.Runtime\SpiralLoader.Runtime.csproj" />
+  </ItemGroup>
+</Project>

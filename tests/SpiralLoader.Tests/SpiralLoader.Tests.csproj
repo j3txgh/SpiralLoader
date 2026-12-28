@@ -26,6 +26,7 @@
     <ProjectReference Include="..\..\examples\HelloSpiral\HelloSpiral.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\examples\HelloSpiral.Addon\HelloSpiral.Addon.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\src\SpiralLoader.Host\SpiralLoader.Host.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\SpiralLoader.Workbench\SpiralLoader.Workbench.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>
@@ -36,6 +37,10 @@
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>RepoRoot</_Parameter1>
       <_Parameter2>$(SpiralLoaderRepoRoot)</_Parameter2>
+    </AssemblyAttribute>
+        <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>WorkbenchPath</_Parameter1>
+      <_Parameter2>$(SpiralLoaderRepoRoot)src/SpiralLoader.Workbench/bin/$(Configuration)/net10.0/SpiralLoader.Workbench.dll</_Parameter2>
     </AssemblyAttribute>
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>HeadlessHostPath</_Parameter1>

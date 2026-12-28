@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using SpiralLoader.Api;
+using SpiralLoader.Api.Manifest;
+using SpiralLoader.Api.Versioning;
+using SpiralLoader.Runtime.Manifest;
+
+namespace SpiralLoader.Workbench;
+
+record Package(string Id, string Version, string Folder, string Sha256, bool Enabled);
+record Profile(int Schema, Package[] Current, Package[][] History);
+
+static partial class Workbench
+{
+    static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    static readonly Regex ID = new("^[a-z][a-z0-9_-]{1,63}$", RegexOptions.CultureInvariant);
+    const string Marker = "SPIRALLOADER-MOD-WORKBENCH/1";
+    const long Limit = 128L * 1024 * 1024;
+
+    static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+    static string SafeDir(string path)
+    {
+        string full = Path.GetFullPath(path);
+        for (DirectoryInfo? d = new(full); d != null; d = d.Parent)
+            if (d.Exists) Require((d.Attributes & FileAttributes.ReparsePoint) == 0, "Reparse-point directories are not supported.");
+        Require(Directory.Exists(full), "Directory does not exist: " + full);
+        return full;
+    }
+    static string SafeFile(string path)
+    {
+        SafeDir(Path.GetDirectoryName(path)!);
+        Require(File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0, "Missing or linked file: " + path);
+        return path;
+    }
+    static string ProfilePath(string root, string name)
+    {
+        Require(ID.IsMatch(name), "Invalid profile id.");
+        return Path.Combine(root, name + ".json");
+    }
+    static string Digest(string folder)
+    {
+        folder = SafeDir(folder);
+        var files = new List<string>();
+        var todo = new Stack<string>(); todo.Push(folder); int count = 0;
+        while(todo.Count != 0)
+        {
+            string dir = SafeDir(todo.Pop());
+            foreach (var entry in Directory.EnumerateFileSystemEntries(dir))
+            {
+                var attributes = File.GetAttributes(entry);
+                Require((attributes & FileAttributes.ReparsePoint) == 0, "Linked package entries are not supported.");
+                if ((attributes & FileAttributes.Directory) != 0) todo.Push(entry);
+                else files.Add(entry);
+                Require(++count <= 1024, "Package entry limit exceeded.");
+            }
+        }
+        long bytes = 0;
+        using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (string file in files.OrderBy(x => Path.GetRelativePath(folder,x),StringComparer.Ordinal))
+        {
+            string name = Path.GetRelativePath(folder,file).Replace('\\','/');
+            using var stream = File.OpenRead(SafeFile(file));
+            long length = stream.Length; bytes += length; Require(bytes <= Limit, "Package byte limit exceeded.");
+            byte[] hash = SHA256.HashData(stream);
+            Require(stream.Length == length, "Package changed during inspection.");
+            digest.AppendData(Encoding.UTF8.GetBytes(name + "\0" + length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\0"));
+            digest.AppendData(hash);
+        }
+        return Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant();
+    }
+    static ModManifest Manifest(string folder)
+    {
+        string path = SafeFile(Path.Combine(SafeDir(folder), "spiralmod.json"));
+        Require(new FileInfo(path).Length <= 1048576, "Manifest too large.");
+        var result = ManifestParser.ParseFile(path);
+        Require(result.Succeeded, string.Join("; ", result.Diagnostics.Select(d => d.Code + ": " + d.Message)));
+        return result.Manifest!;
+    }
+    static Package Inspect(string folder)
+    {
+        folder = SafeDir(folder); var manifest = Manifest(folder);
+        return new(manifest.Id, manifest.Version.ToString(), folder, Digest(folder), false);
+    }
+    static Profile Read(string path)
+    {
+        Require(new FileInfo(SafeFile(path)).Length <= 16*1024*1024, "Profile too large.");
+        var state = JsonSerializer.Deserialize<Profile>(File.ReadAllText(path), Json) ?? throw new InvalidOperationException("Invalid profile.");
+        Require(state.Schema == 1 && state.Current != null && state.History != null && state.Current.Length <= 128 && state.History.Length <= 32, "Invalid profile schema.");
+        foreach (var set in state.History!.Append(state.Current!))
+        {
+            Require(set != null && set.Length <= 128 && set.All(p => p != null && ID.IsMatch(p.Id) && Path.IsPathFullyQualified(p.Folder) && Regex.IsMatch(p.Sha256,"^[0-9a-f]{64}$")), "Invalid package record.");
+            Require(set!.Select(p=>p.Id).Distinct(StringComparer.Ordinal).Count()==set!.Length,"Duplicate profile ids.");
+        }
+        return state;
+    }
+    static void Write(string path, Profile profile)
+    {
+        if(File.Exists(path)) SafeFile(path);
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {
+            JsonSerializer.Serialize(f,profile,Json); f.Flush(true);
+        }
+        File.Move(temp,path,true);
+    }
+    static Profile Change(Profile current, Package[] next) =>
+        new(1, next, current.History.Append(current.Current).TakeLast(32).ToArray());
+    static string[] Validate(Package[] packages)
+    {
+        var mods = new Dictionary<string,ModManifest>(StringComparer.Ordinal);
+        var errors = new List<string>();
+        foreach(var p in packages.Where(p=>p.Enabled))
+        {
+            var actual=Inspect(p.Folder);
+            Require(actual.Id==p.Id && actual.Version==p.Version && actual.Sha256==p.Sha256, "Package has changed: " + p.Id + "; remove/re-add to review new bytes.");
+            var m=Manifest(p.Folder); Require(p.Id is not ("spiralloader" or "imlight" or "dotnet"),"Reserved mod id."); mods.Add(p.Id,m);
+            if(m.Compatibility.ImlightCommits.Count>0 || m.Compatibility.ClientRevisions.Count>0)
+                errors.Add(p.Id+": build-specific pins require a verified target; headless plan cannot satisfy them.");
+            Require(m.GetEntrypoints("server").Count>0,"No documented server entrypoint for " + p.Id);
+            foreach(var assembly in m.Assemblies)
+            {
+                string path=Path.GetFullPath(Path.Combine(p.Folder,assembly));
+                Require(path.StartsWith(p.Folder.TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal),"Assembly outside package.");
+                SafeFile(path);
+            }
+        }
+        var versions=mods.ToDictionary(x=>x.Key,x=>x.Value.Version,StringComparer.Ordinal);
+        versions.TryAdd("spiralloader",SpiralLoaderInfo.ApiVersion);
+        versions.TryAdd("dotnet",SemanticVersion.Parse(Environment.Version.ToString(3)));
+        foreach(var m in mods.Values)
+        {
+            foreach(var dep in m.Depends)
+                if(!versions.TryGetValue(dep.ModId,out var v) || !dep.Range.IsSatisfiedBy(v)) errors.Add(m.Id+": unsatisfied "+dep);
+            foreach(var dep in m.Breaks)
+                if(versions.TryGetValue(dep.ModId,out var v) && dep.Range.IsSatisfiedBy(v)) errors.Add(m.Id+": incompatible "+dep);
+        }
+        var done=new HashSet<string>();var active=new HashSet<string>();
+        void Visit(string id)
+        {
+            if(done.Contains(id))return;
+            if(!active.Add(id)){errors.Add("Dependency cycle: "+id);return;}
+            foreach(var dep in mods[id].Depends) if(mods.ContainsKey(dep.ModId)) Visit(dep.ModId);
+            active.Remove(id);done.Add(id);
+        }
+        foreach(var id in mods.Keys)Visit(id);
+        return errors.Distinct().ToArray();
+    }
+    static void Print(object obj)=>Console.WriteLine(JsonSerializer.Serialize(obj,Json));
+    public static int Main(string[] args)
+    {
+        try
+        {
+            Require(args.Length>=2,"Usage: SpiralLoader.Workbench <workspace> init|list|discover <folder>|create <profile>|show <profile>|add <profile> <modfolder>|enable|disable|remove <profile> <modid>|rollback <profile>|plan|stage|stage-status|stage-rollback <profile>");
+            string root=Path.GetFullPath(args[0]), cmd=args[1];
+            if(cmd=="init")
+            {
+                Require(args.Length==2 && !Directory.Exists(root) && !File.Exists(root),"Init requires a new workspace directory.");
+                SafeDir(Path.GetDirectoryName(root)!);Directory.CreateDirectory(root);
+                File.WriteAllText(Path.Combine(root,".spiralloader-workbench"),Marker);
+                Print(new{workspace=root,scope="local profile metadata only"});return 0;
+            }
+            SafeDir(root);Require(File.ReadAllText(SafeFile(Path.Combine(root,".spiralloader-workbench")))==Marker,"Not an SpiralLoader workbench.");
+            string lockfile=Path.Combine(root,".lock");if(File.Exists(lockfile))SafeFile(lockfile);
+            using var guard=new FileStream(lockfile,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+            if(cmd=="list"){Require(args.Length==2,"list takes no arguments");Print(Directory.GetFiles(root,"*.json").Select(Path.GetFileNameWithoutExtension).Order().ToArray());return 0;}
+            if(cmd=="discover")
+            {
+                Require(args.Length==3,"discover requires a mods directory");
+                var folders=Directory.GetDirectories(SafeDir(args[2])).Where(x=>File.Exists(Path.Combine(x,"spiralmod.json"))).Order();
+                Print(folders.Select(Inspect).ToArray());return 0;
+            }
+            Require(args.Length>=3,"Profile required.");
+            string path=ProfilePath(root,args[2]);
+            if(cmd=="create")
+            {
+                Require(args.Length==3 && !File.Exists(path),"Profile already exists or invalid arguments.");
+                Write(path,new(1,[],[]));Print(new{profile=args[2],created=true});return 0;
+            }
+            var state=Read(path);
+            if(cmd is "stage" or "stage-status" or "stage-rollback"){Require(args.Length==3,"Staging takes one profile.");return StageCommand(root,args[2],cmd,state); }
+            if(cmd=="show"){Require(args.Length==3,"show takes one profile");Print(state);return 0;}
+            if(cmd=="rollback")
+            {
+                Require(args.Length==3 && state.History.Length>0,"Nothing to roll back.");
+                Write(path,new(1,state.History[^1],state.History[..^1]));Print(new{profile=args[2],rolledBack=true});return 0;
+            }
+            if(cmd=="plan")
+            {
+                Require(args.Length==3,"plan takes one profile");
+                var errors=Validate(state.Current);
+                Print(new{profile=args[2],valid=errors.Length==0,errors,enabled=state.Current.Where(p=>p.Enabled),scope="headless preflight only; no mod code executed, no server installation or WGC launch; empty hostArgs means DO NOT invoke host",hostArgs=errors.Length==0 && state.Current.Any(p=>p.Enabled)?state.Current.Where(p=>p.Enabled).SelectMany(p=>new[]{"--mod",p.Folder}).ToArray():Array.Empty<string>()});return errors.Length==0?0:1;
+            }
+            Require(args.Length==4,"Command requires profile and mod folder or id.");
+            Package[] next;
+            if(cmd=="add")
+            {
+                var p=Inspect(args[3]);Require(!state.Current.Any(x=>x.Id==p.Id)&&state.Current.Length<128,"Duplicate mod id or package limit.");
+                Require(p.Id is not ("spiralloader" or "imlight" or "dotnet"),"Reserved mod id.");
+                next=state.Current.Append(p).ToArray();
+            }
+            else
+            {
+                Require(state.Current.Any(x=>x.Id==args[3]),"Unknown mod.");
+                next=cmd switch{
+                    "enable"=>state.Current.Select(p=>p.Id==args[3]?p with{Enabled=true}:p).ToArray(),
+                    "disable"=>state.Current.Select(p=>p.Id==args[3]?p with{Enabled=false}:p).ToArray(),
+                    "remove"=>state.Current.Where(p=>p.Id!=args[3]).ToArray(),
+                    _=>throw new InvalidOperationException("Unknown command.")};
+            }
+            var problems=Validate(next);Require(problems.Length==0,string.Join("; ",problems));
+            Write(path,Change(state,next));Print(new{profile=args[2],updated=true,current=next});return 0;
+        }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or JsonException or NotSupportedException or OverflowException)
+        {Console.Error.WriteLine(e.Message);return 1;}
+    }
+}

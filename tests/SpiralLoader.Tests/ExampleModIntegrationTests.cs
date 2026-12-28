@@ -26,7 +26,8 @@ public sealed class ExampleModIntegrationTests {
         using var workspace = new ModWorkspace();
         var host = workspace.CreateHost(o => {
             o.ModDirectories.Clear();
-            o.ModDirectories.Add(BuildPaths.ExampleModsDirectory);
+            o.ModFolders.Add(Path.Combine(BuildPaths.ExampleModsDirectory, "hello-spiral"));
+            o.ModFolders.Add(Path.Combine(BuildPaths.ExampleModsDirectory, "hello-spiral-addon"));
             o.FailurePolicy = ModFailurePolicy.AbortStartup;
         });
         host.AddRegistry(CommonRegistries.Commands, ModCommandRouter.Validate);
@@ -48,7 +49,7 @@ public sealed class ExampleModIntegrationTests {
     [Fact]
     public async Task HeadlessHostProcessLoadsExampleMods() {
         using var workDirectory = new TempDirectory();
-        var result = await RunHost(workDirectory.Path, "--mods", BuildPaths.ExampleModsDirectory, "--profile", "ci", "--run", "addon");
+        var result = await RunHost(workDirectory.Path, "--mod", Path.Combine(BuildPaths.ExampleModsDirectory, "hello-spiral"), "--mod", Path.Combine(BuildPaths.ExampleModsDirectory, "hello-spiral-addon"), "--profile", "ci", "--run", "addon");
 
         Assert.True(result.ExitCode == 0, result.Output);
         Assert.Contains("[hello-spiral] Hello from Hello Spiral 1.0.0 on SpiralLoader.Host.", result.Output);
@@ -59,7 +60,7 @@ public sealed class ExampleModIntegrationTests {
     [Fact]
     public async Task HeadlessHostExitsNonZeroWhenAModFails() {
         using var workDirectory = new TempDirectory();
-        var result = await RunHost(workDirectory.Path, "--mods", BuildPaths.ExampleModsDirectory, "--disable", "hello-spiral");
+        var result = await RunHost(workDirectory.Path, "--mod", Path.Combine(BuildPaths.ExampleModsDirectory, "hello-spiral"), "--mod", Path.Combine(BuildPaths.ExampleModsDirectory, "hello-spiral-addon"), "--disable", "hello-spiral");
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains(DiagnosticCodes.DependencyRejected, result.Output);

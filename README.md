@@ -42,6 +42,10 @@ The code is split into a dependency-free mod API, a host-agnostic runtime, an Im
 
 The Imlight patch verifiers do not require game data. A full Imlight CoreLib/Director build needs Imcodec generator inputs matching the server's client revision. Those inputs are not distributed here and must not be committed to this repository. See [the build guide](docs/building.md) for the distinction between the automated harness and a full local Imlight build.
 
+## Mod workbench
+
+The local Workbench discovers existing mods, manages isolated profiles, checks declared dependency requirements, and creates verified staged package copies with rollback. It uses the existing manifest parser and version types, and does not execute mods or install them into a live server. See [Mod Workbench](docs/workbench.md) for the verified workflow. This is client-facing tooling for the original gameplay client, not a replacement client or a demonstrated native client plugin API.
+
 ## Build and test SpiralLoader
 
 Install the .NET 10 SDK, then run from the repository root:
