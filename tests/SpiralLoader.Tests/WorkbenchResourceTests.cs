@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Reflection;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SpiralLoader.Tests.Infrastructure;
@@ -56,6 +57,26 @@ public sealed class WorkbenchResourceTests
         Assert.Equal("overlay-ui/assets/GUI/Panel.txt",entry.GetProperty("source").GetString());
         Assert.Equal(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(overlayFolder,"assets","GUI","Panel.txt")))).ToLowerInvariant(),entry.GetProperty("sha256").GetString());
         Assert.Equal(ordered?0:1,result.GetProperty("conflicts").GetArrayLength());
+        if(ordered) {
+            using var exported=await Run(0,"export-resources","preview");
+            string bundle=exported.RootElement.GetProperty("bundlePath").GetString()!;
+            Assert.Equal(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(bundle))).ToLowerInvariant(),exported.RootElement.GetProperty("sha256").GetString());
+            using(var zip=ZipFile.OpenRead(bundle)) {
+                Assert.Equal(2,zip.Entries.Count);
+                using var manifest=JsonDocument.Parse(zip.GetEntry("manifest.json")!.Open());
+                var map=Assert.Single(manifest.RootElement.GetProperty("resources").EnumerateArray());
+                Assert.Equal("GUI/Panel.txt",map.GetProperty("resource").GetProperty("entryPath").GetString());
+                using var reader=new StreamReader(zip.GetEntry(map.GetProperty("blob").GetString()!)!.Open());
+                Assert.Equal("original mod resource",reader.ReadToEnd());
+            }
+            var same=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,"export-resources","preview"]);
+            Assert.NotEqual(0,same.ExitCode);
+            Assert.Equal(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(bundle))).ToLowerInvariant(),exported.RootElement.GetProperty("sha256").GetString());
+        } else {
+            var blocked=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,"export-resources","preview"]);
+            Assert.NotEqual(0,blocked.ExitCode);
+            Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(stage)!,"client-resources.zip")));
+        }
         File.WriteAllText(Path.Combine(stage,"overlay-ui","assets","GUI","Panel.txt"),"changed");
         var bad=await ProcessRunner.RunAsync(ProcessRunner.DotNet,temp.Path,[tool,workspace,"stage-assets","preview"]);
         Assert.NotEqual(0,bad.ExitCode);

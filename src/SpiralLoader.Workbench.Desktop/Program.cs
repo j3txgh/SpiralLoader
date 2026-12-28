@@ -120,6 +120,7 @@ public sealed class MainWindow:Window
         sidebar.Children.Add(Button("Stage status",()=>ProfileAction("stage-status")));
         sidebar.Children.Add(Button("Export loader plan",()=>ProfileAction("stage-config")));
         sidebar.Children.Add(Button("Preview resources",()=>ProfileAction("stage-assets")));
+        sidebar.Children.Add(Button("Export client resources",()=>ProfileAction("export-resources")));
         sidebar.Children.Add(Button("Undo profile change",()=>ProfileAction("rollback")));
         sidebar.Children.Add(Button("Restore prior stage",()=>ProfileAction("stage-rollback")));
         sidebar.Children.Add(new Separator());
@@ -242,8 +243,17 @@ public sealed class MainWindow:Window
             if(restored.RootElement.GetProperty("revision").GetString()!=rev) throw new IOException("Restore prior stage failed.");
         await ClickHeadless("Undo profile change");
         resourceId.Text="my-resources"; archiveTarget.Text="GameData/Root.wad"; await ClickHeadless("Create pack folder");
-        using(var created=JsonDocument.Parse(details.Text??""))
-            if(!File.Exists(Path.Combine(created.RootElement.GetProperty("folder").GetString()!,"spiralmod.json"))) throw new IOException("Resource pack was not created.");
+        string authoredFolder;
+        using(var created=JsonDocument.Parse(details.Text??"")) {
+            authoredFolder=created.RootElement.GetProperty("folder").GetString()!;
+            if(!File.Exists(Path.Combine(authoredFolder,"spiralmod.json"))) throw new IOException("Resource pack was not created.");
+        }
+        File.WriteAllText(Path.Combine(authoredFolder,"assets","original.txt"),"Original headless test resource.");
+        await AddFolderPath("demo-profile",authoredFolder);
+        mods.SelectedItem=(mods.ItemsSource as PackageRow[])?.Single(row=>row.Id=="my-resources");
+        await ClickHeadless("Enable"); await ClickHeadless("Stage copy"); await ClickHeadless("Export client resources");
+        using(var bundle=JsonDocument.Parse(details.Text??""))
+            if(bundle.RootElement.GetProperty("resources").GetInt32()!=2||!File.Exists(bundle.RootElement.GetProperty("bundlePath").GetString())) throw new IOException("Client resource export failed.");
         if(archive!=null) {
             wadFile.Text=archive;wadSearch.Text=".dds";await ClickHeadless("Search archive");
             using(var firstPage=JsonDocument.Parse(details.Text??"")) if(firstPage.RootElement.GetProperty("entries").GetArrayLength()!=200) throw new IOException("Archive first page mismatch.");

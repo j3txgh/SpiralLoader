@@ -9,11 +9,15 @@ using SpiralLoader.Runtime.Resolution;
 
 namespace SpiralLoader.Workbench;
 
+record PreviewEntry(string kind,string target,string entryPath,string modId,string source,long bytes,string sha256,IReadOnlyList<string> overrides);
+record PreviewDiagnostic(string modId,string Code,string Message,string severity);
+record ResourcePreview(int schema,string profile,string revision,bool valid,string[] loadOrder,PreviewEntry[] entries,IReadOnlyList<AssetConflict> conflicts,PreviewDiagnostic[] diagnostics,string scope);
+
 static partial class Workbench
 {
     // Preview the selected, hash-verified stage using the same dependency and
     // asset resolution as the runtime, without loading any mod assemblies.
-    static int PreviewAssets(string root,string revision,string profile)
+    static ResourcePreview BuildAssetPreview(string root,string revision,string profile)
     {
         var receipt=VerifyStage(root,revision);
         string mods=SafeDir(Path.Combine(root,revision,"mods"));
@@ -26,7 +30,7 @@ static partial class Workbench
             ["dotnet"]=new("dotnet",SemanticVersion.Parse(Environment.Version.ToString(3)),".NET runtime")
         };
         var ordered=DependencyResolver.Resolve(records,builtIns);
-        var diagnostics=records.SelectMany(r=>r.Diagnostics.Select(d=>new{modId=r.Id,d.Code,d.Message,severity=d.Severity.ToString()})).ToArray();
+        var diagnostics=records.SelectMany(r=>r.Diagnostics.Select(d=>new PreviewDiagnostic(r.Id,d.Code,d.Message,d.Severity.ToString()))).ToArray();
         Require(ordered.Count==records.Length && !records.Any(r=>r.Diagnostics.Any(d=>d.Code==DiagnosticCodes.OrderingSoftCycle)),
             "Cannot plan assets: "+string.Join("; ",diagnostics.Select(d=>d.modId+": "+d.Message)));
         foreach(var record in ordered)
@@ -58,12 +62,15 @@ static partial class Workbench
             long bytes=file.Length;
             string sha=Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant();
             Require(file.Length==bytes,"Asset changed during inspection.");
-            return new{kind=o.Kind.ToString(),target=o.Target,entryPath=o.EntryPath,modId=o.ModId,
-                source=Path.GetRelativePath(mods,o.SourceFile).Replace('\\','/'),bytes,sha256=sha,overrides=o.Overrides};
+            return new PreviewEntry(o.Kind.ToString(),o.Target,o.EntryPath,o.ModId,
+                Path.GetRelativePath(mods,o.SourceFile).Replace('\\','/'),bytes,sha,o.Overrides);
         }).ToArray();
         VerifyStage(root,revision);
-        Print(new{schema=1,profile,revision,valid=!plan.HasConflicts,loadOrder=ordered.Select(r=>r.Id),entries,conflicts=plan.Conflicts,diagnostics,
-            scope="read-only staged asset preview; no mod execution, archive writes, game files, launch or compatibility claim"});
-        return plan.HasConflicts?1:0;
+        return new ResourcePreview(1,profile,revision,!plan.HasConflicts,ordered.Select(r=>r.Id).ToArray(),entries,plan.Conflicts,diagnostics,
+            "read-only staged asset preview; no mod execution, archive writes, game files, launch or compatibility claim");
+    }
+
+    static int PreviewAssets(string root,string revision,string profile) {
+        var preview=BuildAssetPreview(root,revision,profile);Print(preview);return preview.valid?0:1;
     }
 }

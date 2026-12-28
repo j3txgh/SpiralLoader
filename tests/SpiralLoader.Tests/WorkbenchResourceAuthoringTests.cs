@@ -46,6 +46,8 @@ public sealed class WorkbenchResourceAuthoringTests
         using var second=await Run("stage","test-profile");
         Assert.NotEqual(first,second.RootElement.GetProperty("revision").GetString());
         using var preview=await Run("stage-assets","test-profile");
+        using var exported=await Run("export-resources","test-profile");
+        Assert.True(File.Exists(exported.RootElement.GetProperty("bundlePath").GetString()));
         Assert.Single(preview.RootElement.GetProperty("entries").EnumerateArray());
         using var restored=await Run("stage-rollback","test-profile");
         Assert.Equal(first,restored.RootElement.GetProperty("revision").GetString());

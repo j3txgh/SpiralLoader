@@ -150,6 +150,7 @@ static partial class Workbench
             WriteStageJson(pointerPath,pointer);
         }
         if(action=="stage-assets") return PreviewAssets(root,pointer!.Current,profile);
+        if(action=="export-resources") return ExportResourceBundle(workspace,root,pointer!.Current,profile);
         if(action=="stage-config")
         {
             var receipt=VerifyStage(root,pointer!.Current);
